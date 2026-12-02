@@ -22,7 +22,7 @@ from .script.script import Script
 from .script.type import P2PKH
 from .transaction_input import TransactionInput, txid_to_bytes_le
 from .transaction_output import TransactionOutput
-from .transaction_preimage import _outputs_to_bytes_for_input, tx_preimage, tx_preimages
+from .transaction_preimage import _outputs_to_bytes_for_input, build_verification_context, tx_preimage, tx_preimages
 from .utils import Reader, Writer, unsigned_to_varint
 
 
@@ -784,6 +784,8 @@ class Transaction:
             if proof_valid:
                 return True
 
+        source_outputs = []
+        source_transactions = []
         for i, tx_input in enumerate(self.inputs):
             if not tx_input.source_transaction:
                 raise ValueError(
@@ -801,34 +803,58 @@ class Transaction:
                 )
 
             source_output = tx_input.source_transaction.outputs[tx_input.source_output_index]
+            # Scripts are validated before ancestors now, so a malformed source
+            # output is reached even when an ancestor would have failed first.
+            # Report it as missing data rather than letting it surface as a
+            # TypeError/AttributeError from inside the script engine.
+            if source_output.locking_script is None or source_output.satoshis is None:
+                raise ValueError(
+                    f"Verification failed because the input at index {i} of transaction {self.txid()} "
+                    f"refers to a source output that is missing its locking script or amount."
+                )
+            source_outputs.append(source_output)
+            source_transactions.append(tx_input.source_transaction)
 
-            input_verified = await tx_input.source_transaction.verify(chaintracker, scripts_only=scripts_only)
-            if not input_verified:
-                return False
+        if not self.inputs:
+            return True
 
-            other_inputs = [inp for j, inp in enumerate(self.inputs) if j != i]
+        # Scripts first, ancestors second. Script validation only needs the source
+        # outputs, not their provenance, and it is synchronous. Checking scripts
+        # first rejects a transaction with a bad signature before any source
+        # transaction is verified. The whole loop runs without an await, so the
+        # shared context cannot observe a transaction mutated mid-pass.
+        ctx = build_verification_context(self.inputs, self.outputs)
 
+        for i, tx_input in enumerate(self.inputs):
             try:
                 Spend(
                     {
                         "sourceTXID": tx_input.source_txid or tx_input.source_transaction.txid(),
                         "sourceOutputIndex": tx_input.source_output_index,
-                        "sourceSatoshis": source_output.satoshis,
-                        "lockingScript": source_output.locking_script,
+                        "sourceSatoshis": source_outputs[i].satoshis,
+                        "lockingScript": source_outputs[i].locking_script,
                         "transactionVersion": self.version,
-                        "otherInputs": other_inputs,
+                        "otherInputs": [],
                         "inputIndex": i,
                         "unlockingScript": tx_input.unlocking_script,
                         "outputs": self.outputs,
                         "inputSequence": tx_input.sequence,
                         "lockTime": self.locktime,
+                        "allInputs": ctx.all_inputs,
+                        "verificationContext": ctx,
                     }
                 ).validate()
             except RuntimeError:
                 return False
 
-        # All inputs verified successfully
-        # Note: Fee validation would be done separately if needed
+        # Release before recursing: the ancestor walk below is recursive, so a
+        # context held here would be held once per level of the chain.
+        del ctx, source_outputs
+
+        for source_transaction in source_transactions:
+            if not await source_transaction.verify(chaintracker, scripts_only=scripts_only):
+                return False
+
         return True
 
     def signature_hash(self, index: int) -> bytes:
