@@ -152,6 +152,7 @@ def test_peer_listen_for_general_messages():
         version="0.1",
         message_type="general",
         identity_key=sender_pub,
+        nonce=base64.b64encode(b"N" * 32).decode(),
         payload=test_payload,
         your_nonce=session_manager.get_session(sender_pub.hex()).peer_nonce,
     )
@@ -224,6 +225,7 @@ def test_peer_handle_general_message_with_session():
         version="0.1",
         message_type="general",
         identity_key=sender_pub,
+        nonce=base64.b64encode(b"N" * 32).decode(),
         payload=b"test",
         your_nonce=session.session_nonce,  # Use correct nonce from session
     )

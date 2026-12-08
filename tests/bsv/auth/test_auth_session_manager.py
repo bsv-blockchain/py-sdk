@@ -1,5 +1,8 @@
+import time
+
 import pytest
 
+from bsv.auth.nonce_claims import NonceClaimer
 from bsv.auth.peer_session import PeerSession
 from bsv.auth.session_manager import DefaultSessionManager
 from bsv.keys import PrivateKey
@@ -200,3 +203,46 @@ class TestDefaultSessionManager:
             session = self.session_manager.get_session(f"concurrent-{i}")
             assert session is not None
             assert session.session_nonce == f"concurrent-{i}"
+
+    def test_is_a_nonce_claimer(self):
+        assert isinstance(self.session_manager, NonceClaimer)
+
+    def test_claims_each_nonce_once(self):
+        identity_hex = self.identity_key.hex()
+        assert self.session_manager.claim_message_nonce("nonce-1", "message") is True
+        assert self.session_manager.claim_message_nonce("nonce-1", "message") is False
+        assert self.session_manager.claim_initial_request_nonce(identity_hex, "initial") is True
+        assert self.session_manager.claim_initial_request_nonce(identity_hex, "initial") is False
+
+    def test_update_session_keeps_claimed_nonces(self):
+        session = PeerSession(session_nonce="nonce-1", peer_identity_key=self.identity_key, last_update=1)
+        self.session_manager.add_session(session)
+        self.session_manager.claim_message_nonce("nonce-1", "message")
+
+        session.last_update = 2
+        self.session_manager.update_session(session)  # Peer does this for every message it accepts
+
+        assert self.session_manager.claim_message_nonce("nonce-1", "message") is False
+
+    def test_remove_session_forgets_its_claimed_nonces(self):
+        session = PeerSession(session_nonce="nonce-1", peer_identity_key=self.identity_key, last_update=1)
+        self.session_manager.add_session(session)
+        self.session_manager.claim_message_nonce("nonce-1", "message")
+
+        self.session_manager.remove_session(session)
+
+        assert self.session_manager.claim_message_nonce("nonce-1", "message") is True
+
+    def test_expire_older_than_forgets_claimed_nonces_of_expired_sessions_only(self):
+        expired = PeerSession(session_nonce="expired", peer_identity_key=self.identity_key, last_update=0)
+        active = PeerSession(
+            session_nonce="active", peer_identity_key=self.identity_key, last_update=int(time.time() * 1000)
+        )
+        for session in (expired, active):
+            self.session_manager.add_session(session)
+            self.session_manager.claim_message_nonce(session.session_nonce, "message")
+
+        self.session_manager.expire_older_than(60)
+
+        assert self.session_manager.claim_message_nonce("expired", "message") is True
+        assert self.session_manager.claim_message_nonce("active", "message") is False
