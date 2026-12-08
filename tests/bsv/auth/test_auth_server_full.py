@@ -140,6 +140,7 @@ class AuthServer:
             "version": "0.1",
             "messageType": "certificateResponse",
             "identityKey": self.server_identity_key,
+            "nonce": base64.b64encode(os.urandom(32)).decode(),
             "certificates": mock_certificates,
         }
 

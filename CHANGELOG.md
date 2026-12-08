@@ -43,6 +43,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- **`Peer` rejects replayed messages** (#256) — `Peer` accepted a signed message as many times as it was delivered, so anyone who captured one (a `general` message, a certificate request or response) could send it again and have it processed again. Each nonce is now accepted once, as in the TypeScript and Go SDKs: an `initialRequest` once per identity key, before any wallet work, and an `initialResponse`, `certificateRequest`, `certificateResponse` or `general` message once per session, after its signature has been checked. A replay returns an error ending in "replayed nonce", and a signed message without a nonce is rejected. `DefaultSessionManager` keeps the claims (new methods `claim_message_nonce` and `claim_initial_request_nonce`) and drops a session's claims when the session is removed or expires; `update_session` no longer calls `remove_session`. A custom session manager without these methods keeps working: `Peer` then uses its own cache, limited to 10,000 sessions. Memory is bounded at 100,000 nonces per session and 100,000 initial requests, oldest dropped first.
+
 ### Fixed
 
 - **`RPuzzle.unlock()` no longer creates a private key at import** (#252) — `private_key` defaults to `None`, and a fresh `PrivateKey` is created only when `unlock()` is called without one. Separate calls no longer share one function-default key.

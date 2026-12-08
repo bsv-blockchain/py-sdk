@@ -7,6 +7,8 @@ from typing import Any, Callable, Dict, Optional, Set
 # Import CounterpartyType to match Go SDK implementation
 from bsv.wallet.key_deriver import CounterpartyType
 
+from .nonce_claims import DEFAULT_MAX_FALLBACK_NONCE_SESSIONS, NonceClaimer, NonceClaims
+
 # Re-export PeerSession for compatibility with session_manager typing/tests
 from .peer_session import PeerSession
 from .transports.transport import Transport
@@ -133,6 +135,12 @@ class Peer:
         """Apply default values for optional parameters."""
         if self.session_manager is None:
             self.session_manager = self._create_default_session_manager()
+        # BRC-103 replay protection uses the session manager's claims when it has them; otherwise a bounded
+        # cache owned by this Peer, so a custom session manager without claim methods still rejects replays.
+        if isinstance(self.session_manager, NonceClaimer):
+            self._nonce_claimer = self.session_manager
+        else:
+            self._nonce_claimer = NonceClaims(max_sessions=DEFAULT_MAX_FALLBACK_NONCE_SESSIONS)
 
         self.auto_persist_last_session = auto_persist_last_session is None or auto_persist_last_session
 
@@ -436,6 +444,10 @@ class Peer:
         initial_nonce = getattr(message, "initial_nonce", None)
         if not initial_nonce:
             return Exception("Invalid nonce")
+
+        err = self._claim_initial_request_nonce(sender_public_key, initial_nonce)
+        if err is not None:
+            return err
 
         # 1) Generate our session nonce
         our_nonce = self._generate_session_nonce()
@@ -790,6 +802,9 @@ class Peer:
         )
         if verify_result is None or not getattr(verify_result, "valid", False):
             return Exception("unable to verify signature in initial response")
+        err = self._claim_message_nonce(session, getattr(message, "initial_nonce", None), "initial response")
+        if err is not None:
+            return err
         session.peer_nonce = getattr(message, "initial_nonce", None)
         session.peer_identity_key = getattr(message, "identity_key", None)
         session.is_authenticated = True
@@ -907,6 +922,9 @@ class Peer:
         err = self._verify_certificate_request_signature(message, session, sender_public_key, canonical_req)
         if err is not None:
             return err
+        err = self._claim_message_nonce(session, getattr(message, "nonce", None), "certificate request")
+        if err is not None:
+            return err
 
         self._touch_session(session)
 
@@ -1009,6 +1027,9 @@ class Peer:
         err = self._verify_certificate_response_signature(message, session, sender_public_key, cert_data)
         if err is not None:
             return err
+        err = self._claim_message_nonce(session, getattr(message, "nonce", None), "certificate response")
+        if err is not None:
+            return err
 
         self._touch_session(session)
 
@@ -1055,6 +1076,42 @@ class Peer:
                 callback(sender_public_key, certs)
             except Exception as e:
                 self.logger.warning(f"Certificate callback error: {e}")
+
+    def _claim_message_nonce(self, session: Any, message_nonce: Any, context: str) -> Optional[Exception]:
+        """
+        Accept a signed message's nonce once per session. Call only after its signature has been verified.
+
+        Args:
+            session: The receiving session; its session_nonce scopes the claim.
+            message_nonce: The nonce the message carries (initial_nonce for an initialResponse).
+            context: Message name for the error text, e.g. "general message".
+
+        Returns:
+            None if the nonce is new, otherwise an Exception for a missing or replayed nonce.
+        """
+        if not message_nonce:
+            return Exception(f"{context} - message nonce is required")
+        if self._nonce_claimer.claim_message_nonce(session.session_nonce, message_nonce) is not True:
+            return Exception(f"{context} - replayed nonce")
+        return None
+
+    def _claim_initial_request_nonce(self, sender_public_key: Any, initial_nonce: str) -> Optional[Exception]:
+        """
+        Accept an (unsigned) initial request's nonce once per identity key, before any wallet work.
+
+        Args:
+            sender_public_key: The identity key the request claims to come from.
+            initial_nonce: The request's initial nonce.
+
+        Returns:
+            None if the nonce is new for that key, otherwise an Exception for a missing key or a replayed nonce.
+        """
+        if sender_public_key is None:
+            return Exception("initial request - identity key is required")
+        identity_key = sender_public_key.hex() if hasattr(sender_public_key, "hex") else str(sender_public_key)
+        if self._nonce_claimer.claim_initial_request_nonce(identity_key, initial_nonce) is not True:
+            return Exception("initial request - replayed nonce")
+        return None
 
     def _verify_your_nonce(self, your_nonce: Any, sender_public_key: Any = None) -> Optional[Exception]:
         """
@@ -1168,6 +1225,9 @@ class Peer:
         err = self._verify_general_message_signature(message, session, sender_public_key, data_to_verify)
         if err is not None:
             self._log_signature_verification_failure(err, message, session, data_to_verify)
+            return err
+        err = self._claim_message_nonce(session, getattr(message, "nonce", None), "general message")
+        if err is not None:
             return err
 
         # Update session

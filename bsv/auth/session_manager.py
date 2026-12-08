@@ -1,6 +1,7 @@
 import threading
 from typing import Dict, Optional
 
+from bsv.auth.nonce_claims import NonceClaims
 from bsv.auth.peer import PeerSession
 
 
@@ -26,6 +27,7 @@ class DefaultSessionManager(SessionManager):
         self.session_nonce_to_session: dict[str, PeerSession] = {}
         self.identity_key_to_nonces: dict[str, set] = {}
         self._lock = threading.RLock()  # Reentrant lock for thread safety
+        self._nonce_claims = NonceClaims()  # BRC-103 replay protection; see claim_message_nonce
 
     def add_session(self, session: PeerSession) -> None:
         if not session.session_nonce:
@@ -41,8 +43,9 @@ class DefaultSessionManager(SessionManager):
                 nonces.add(session.session_nonce)
 
     def update_session(self, session: PeerSession) -> None:
+        # Re-index only: Peer updates the session for every message it accepts, and claimed nonces must survive that.
         with self._lock:
-            self.remove_session(session)
+            self._unindex(session)
             self.add_session(session)
 
     def get_session(self, identifier: str) -> Optional[PeerSession]:
@@ -84,15 +87,28 @@ class DefaultSessionManager(SessionManager):
 
     def remove_session(self, session: PeerSession) -> None:
         with self._lock:
-            if session.session_nonce in self.session_nonce_to_session:
-                del self.session_nonce_to_session[session.session_nonce]
-            if session.peer_identity_key is not None:
-                key_hex = session.peer_identity_key.hex()
-                nonces = self.identity_key_to_nonces.get(key_hex)
-                if nonces and session.session_nonce in nonces:
-                    nonces.remove(session.session_nonce)
-                    if not nonces:
-                        del self.identity_key_to_nonces[key_hex]
+            self._unindex(session)
+            self._nonce_claims.forget_session(session.session_nonce)
+
+    def _unindex(self, session: PeerSession) -> None:
+        """Remove the session from the lookup maps. The caller holds self._lock."""
+        if session.session_nonce in self.session_nonce_to_session:
+            del self.session_nonce_to_session[session.session_nonce]
+        if session.peer_identity_key is not None:
+            key_hex = session.peer_identity_key.hex()
+            nonces = self.identity_key_to_nonces.get(key_hex)
+            if nonces and session.session_nonce in nonces:
+                nonces.remove(session.session_nonce)
+                if not nonces:
+                    del self.identity_key_to_nonces[key_hex]
+
+    def claim_message_nonce(self, session_nonce: str, message_nonce: str) -> bool:
+        """Claim a signed message's nonce for a session (BRC-103 replay protection); see NonceClaims."""
+        return self._nonce_claims.claim_message_nonce(session_nonce, message_nonce)
+
+    def claim_initial_request_nonce(self, identity_key: str, initial_nonce: str) -> bool:
+        """Claim an initial request's nonce for an identity key (BRC-103 replay protection); see NonceClaims."""
+        return self._nonce_claims.claim_initial_request_nonce(identity_key, initial_nonce)
 
     def has_session(self, identifier: str) -> bool:
         with self._lock:
