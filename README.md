@@ -462,9 +462,8 @@ For more details, check the [contribution guidelines](./CONTRIBUTING.md). Please
 
 | Role | People |
 | --- | --- |
-| Project owners | Thomas Giacomo and Darren Kellenschwiler |
 | Development team lead | sCrypt |
-| Maintainers | Ken Sato @ Yenpoint inc. & Yosuke Sato @ Yenpoint inc. |
+| Maintainers | Ken Sato @ Yenpoint Inc. and Yosuke Sato ([voyager1708](https://github.com/voyager1708)) @ Yenpoint Inc. |
 
 For questions, bug reports, or feature requests, please open an issue on GitHub or contact us directly.
 
