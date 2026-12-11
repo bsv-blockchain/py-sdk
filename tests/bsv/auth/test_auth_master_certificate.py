@@ -4,7 +4,9 @@ import pytest
 
 from bsv.auth.certificate import Outpoint
 from bsv.auth.master_certificate import MasterCertificate
+from bsv.encrypted_message import EncryptedMessage
 from bsv.keys import PrivateKey
+from bsv.wallet import ProtoWallet
 
 
 class EchoWallet:
@@ -225,3 +227,40 @@ def test_issue_wallet_signature_fallback_to_private_key_and_verify():
     # Fallback signer sets certifier from private key used to sign
     assert cert.certifier.hex() == priv.public_key().hex()
     assert cert.verify() is True
+
+
+def test_issue_certificate_for_subject_with_proto_wallet():
+    certifier = ProtoWallet(PrivateKey(41), permission_callback=lambda _: True)
+    subject = ProtoWallet(PrivateKey(42), permission_callback=lambda _: True)
+    certifier_hex = certifier.public_key.hex()
+    fields = {"name": "Alice", "email": "alice@example.com"}
+
+    cert = MasterCertificate.issue_certificate_for_subject(
+        certifier, subject.public_key.hex(), fields, base64.b64encode(b"T" * 32).decode()
+    )
+
+    assert cert.verify() is True
+    assert cert.revocation_outpoint == Outpoint("00" * 32, 0)
+    assert MasterCertificate.decrypt_fields(subject, cert.master_keyring, cert.fields, certifier_hex) == fields
+    keyring = MasterCertificate.create_keyring_for_verifier(
+        subject,
+        certifier_hex,
+        PrivateKey(43).public_key().hex(),
+        cert.fields,
+        ["email"],
+        cert.master_keyring,
+        cert.serial_number,
+    )
+    assert list(keyring) == ["email"]
+
+
+def test_decrypt_field_pads_short_revelation_key():
+    # Older TS keyrings can hold a revelation key without its leading zero bytes; TS pads it back to 32.
+    key = b"\x00" + bytes(range(1, 32))
+    field_value = base64.b64encode(EncryptedMessage.aes_gcm_encrypt(key, b"Alice")).decode()
+    keyring = {"name": base64.b64encode(b"ENC:" + key[1:]).decode()}
+
+    out = MasterCertificate.decrypt_field(EchoWallet(), keyring, "name", field_value, None)
+
+    assert out["fieldRevelationKey"] == key
+    assert out["decryptedFieldValue"] == "Alice"

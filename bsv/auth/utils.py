@@ -90,7 +90,7 @@ def get_verifiable_certificates(wallet, requested_certificates, verifier_identit
         proof = wallet.prove_certificate(
             {
                 "certificate": certificate,
-                "fields_to_reveal": requested_certificates["types"].get(certificate["type"], []),
+                "fieldsToReveal": requested_certificates["types"].get(certificate["type"], []),
                 "verifier": verifier_identity_key,
             }
         )
@@ -104,47 +104,53 @@ def get_verifiable_certificates(wallet, requested_certificates, verifier_identit
             certificate["certifier"],
             certificate["revocationOutpoint"],
             certificate["fields"],
-            proof.get("keyring_for_verifier", {}),
+            proof.get("keyringForVerifier", {}),
             certificate["signature"],
         )
         result.append(verifiable)
     return result
 
 
+MAX_CERTIFICATES = 100
+
+
 def validate_certificates(verifier_wallet, message, certificates_requested=None):
     """
-    Validate and process certificates received from a peer.
-    - Ensures each certificate's subject equals message.identityKey
-    - Verifies signature
-    - If certificates_requested is provided, enforces certifier/type/required fields
-    - Attempts to decrypt fields using the verifier wallet
-    Raises Exception on validation failure.
+    Validate certificates received from a peer with the TypeScript SDK's validateCertificates rules.
+    - 1 to 100 certificates; each subject equals message.identityKey and each signature verifies (BRC-52)
+    - If certificates_requested is provided, each certifier and type must have been requested
+    - The verifier's keyring must decrypt, and the revealed fields must be a non-empty subset of those requested
+    Certificates may be wire dicts or VerifiableCertificate objects. Raises on the first failure.
     """
     certificates = _extract_message_certificates(message)
-    identity_key = _extract_message_identity_key(message)
+    identity_key = _key_hex(_extract_message_identity_key(message))
     if not certificates:
         raise ValueError("No certificates were provided in the AuthMessage.")
+    if len(certificates) > MAX_CERTIFICATES:
+        raise ValueError(f"AuthMessage cannot contain more than {MAX_CERTIFICATES} certificates.")
     if identity_key is None:
         raise ValueError("identityKey must be provided in the AuthMessage.")
 
     allowed_certifiers, requested_types = _normalize_requested_for_utils(certificates_requested)
 
     for incoming in certificates:
-        cert_type, serial_number, subject, certifier, fields, signature, keyring = _extract_incoming_fields(incoming)
+        base = incoming if isinstance(incoming, dict) else getattr(incoming, "certificate", incoming)
+        _ensure_subject_matches(base.get("subject") if isinstance(base, dict) else base.subject, identity_key)
 
-        _ensure_subject_matches(subject, identity_key)
-
-        vc = _build_verifiable_certificate(
-            incoming, cert_type, serial_number, subject, certifier, fields, signature, keyring
-        )
+        vc = _build_verifiable_certificate(incoming) if isinstance(incoming, dict) else incoming
+        cert = getattr(vc, "certificate", vc)
 
         if not vc.verify():
-            raise ValueError(f"The signature for the certificate with serial number {serial_number} is invalid!")
+            raise ValueError(f"The signature for the certificate with serial number {cert.serial_number} is invalid!")
 
-        _enforce_requested_constraints(allowed_certifiers, requested_types, cert_type, certifier, fields, serial_number)
+        requested_fields = None
+        if certificates_requested is not None:
+            requested_fields = _enforce_requested_constraints(allowed_certifiers, requested_types, cert)
 
-        # Try to decrypt fields for the verifier (errors bubble up to caller)
-        vc.decrypt_fields(None, verifier_wallet)
+        # Decryption errors bubble up to the caller
+        revealed = vc.decrypt_fields(None, verifier_wallet)
+        if requested_fields is not None:
+            _ensure_requested_fields_revealed(revealed, requested_fields, cert.serial_number)
 
 
 # ------- Helpers below keep validate_certificates simple and testable -------
@@ -210,47 +216,46 @@ def _extract_incoming_fields(incoming):
     return cert_type, serial_number, subject, certifier, fields, signature, keyring
 
 
+def _key_hex(key):
+    """Return a public key (PublicKey or bytes) as hex; strings and None are returned unchanged."""
+    if key is None or isinstance(key, str):
+        return key
+    return key.hex()
+
+
 def _ensure_subject_matches(subject, identity_key):
+    """Raise unless the certificate's subject is the sender's identity key."""
+    subject = _key_hex(subject)
     if subject != identity_key:
         raise ValueError(
             f'The subject of one of your certificates ("{subject}") is not the same as the request sender ("{identity_key}").'
         )
 
 
-def _build_verifiable_certificate(incoming, cert_type, serial_number, subject, certifier, fields, signature, keyring):
+def _build_verifiable_certificate(incoming):
+    """Build a VerifiableCertificate from a certificate in its wire (TypeScript) form."""
     from bsv.auth.verifiable_certificate import VerifiableCertificate
 
-    try:
-        return VerifiableCertificate(
-            cert_type, serial_number, subject, certifier, incoming.get("revocationOutpoint"), fields, keyring, signature
+    cert_type, serial_number, subject, certifier, fields, signature, keyring = _extract_incoming_fields(incoming)
+    return VerifiableCertificate(
+        cert_type, serial_number, subject, certifier, incoming.get("revocationOutpoint"), fields, keyring, signature
+    )
+
+
+def _enforce_requested_constraints(allowed_certifiers, requested_types, cert):
+    """Check that the certifier and type were requested; return the fields requested for the type."""
+    certifier = _key_hex(cert.certifier)
+    if certifier not in [_key_hex(c) for c in allowed_certifiers]:
+        raise ValueError(
+            f"Certificate with serial number {cert.serial_number} has an unrequested certifier: {certifier}"
         )
-    except Exception:
-        # Fallback: attempt to wrap a base Certificate if available
-        from bsv.auth.certificate import Certificate as _Cert
-        from bsv.auth.certificate import Outpoint as _Out
-        from bsv.keys import PublicKey as _PK
-
-        subj_pk = _PK(subject)
-        cert_pk = _PK(certifier) if certifier else None
-        rev = incoming.get("revocationOutpoint")
-        rev_out = None
-        if isinstance(rev, dict):
-            txid = rev.get("txid") or rev.get("txID") or rev.get("txId")
-            index = rev.get("index") or rev.get("vout")
-            if txid is not None and index is not None:
-                rev_out = _Out(txid, int(index))
-        base = _Cert(cert_type, serial_number, subj_pk, cert_pk, rev_out, fields, signature)
-        return VerifiableCertificate(base, keyring)
+    requested_fields = requested_types.get(cert.type)
+    if requested_fields is None:
+        raise ValueError(f"Certificate with type {cert.type} was not requested")
+    return requested_fields
 
 
-def _enforce_requested_constraints(allowed_certifiers, requested_types, cert_type, certifier, fields, serial_number):
-    if not (allowed_certifiers or requested_types):
-        return
-    if allowed_certifiers and certifier not in allowed_certifiers:
-        raise ValueError(f"Certificate with serial number {serial_number} has an unrequested certifier")
-    if requested_types and cert_type not in requested_types:
-        raise ValueError(f"Certificate with type {cert_type} was not requested")
-    required_fields = requested_types.get(cert_type, [])
-    for field in required_fields:
-        if field not in (fields or {}):
-            raise ValueError(f"Certificate missing required field: {field}")
+def _ensure_requested_fields_revealed(revealed, requested_fields, serial_number):
+    """Raise unless the revealed fields are a non-empty subset of the requested fields."""
+    if not revealed or not set(revealed) <= set(requested_fields):
+        raise ValueError(f"Certificate {serial_number} did not reveal a non-empty requested field set")

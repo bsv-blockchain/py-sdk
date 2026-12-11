@@ -700,24 +700,18 @@ class Peer:
 
     def _validate_certificates(self, certs: list, requested_certs: Any = None, expected_subject: Any = None) -> bool:
         """
-        Validate VerifiableCertificates against a RequestedCertificateSet or dict.
-        - Verifies signature
-        - Ensures certifier is allowed (if provided)
-        - Ensures type is requested and required fields are present (if provided)
-        - Ensures subject matches expected_subject (if provided)
+        Validate certificates with bsv.auth.utils.validate_certificates (the TypeScript SDK's rules), using this
+        peer's wallet to decrypt the revealed fields. Returns False and logs a warning on the first failure.
         """
-        valid = True
-        allowed_certifiers, requested_types = self._normalize_requested_certificate_constraints(requested_certs)
-        allowed_certifier_hexes: set[str] = set()
-        for c in allowed_certifiers or []:
-            hx = self._pubkey_to_hex(c)
-            if isinstance(hx, str):
-                allowed_certifier_hexes.add(hx.lower())
+        from .utils import validate_certificates
 
-        for cert in certs:
-            if not self._validate_single_certificate(cert, expected_subject, allowed_certifier_hexes, requested_types):
-                valid = False
-        return valid
+        message = {"certificates": certs, "identityKey": self._pubkey_to_hex(expected_subject)}
+        try:
+            validate_certificates(self.wallet, message, requested_certs)
+        except Exception as e:
+            self.logger.warning(f"Certificate validation failed: {e}")
+            return False
+        return True
 
     def handle_initial_response(self, message: Any, sender_public_key: Any) -> Optional[Exception]:
         """
@@ -801,12 +795,15 @@ class Peer:
         return None
 
     def _process_initial_response_certificates(self, message: Any, sender_public_key: Any) -> None:
+        """Validate the certificates in an initial response and pass them to the certificate listeners."""
         certs = getattr(message, "certificates", [])
-        if not certs:
+        requested = getattr(self, "certificates_to_request", None)
+        # As in TypeScript, certificates in an initial response are processed only if this peer requested some.
+        if not certs or not self._extract_certifiers_from_req(requested):
             return
         valid = self._validate_certificates(
             certs,
-            getattr(self, "certificates_to_request", None),
+            requested,
             expected_subject=getattr(message, "identity_key", None),
         )
         if not valid:
