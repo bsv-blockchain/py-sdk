@@ -1,8 +1,24 @@
 import base64
 from typing import Any, Dict, NamedTuple, Optional
 
+from bsv.hash import sha256
 from bsv.keys import PrivateKey, PublicKey
-from bsv.utils import Reader, Writer, deserialize_ecdsa_der, hash256, serialize_ecdsa_der, unsigned_to_varint
+from bsv.utils import Reader, Writer, deserialize_ecdsa_der, serialize_ecdsa_der, unsigned_to_varint
+from bsv.wallet import ProtoWallet
+
+# Field order in the signed bytes must match the TypeScript SDK, which sorts names with localeCompare.
+# For ASCII names that is the character order below, letters compared case-insensitively, and
+# lowercase first when two names differ only in case.
+_TS_CHARACTER_ORDER = " _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$0123456789abcdefghijklmnopqrstuvwxyz"
+_TS_CHARACTER_RANK = {c: i for i, c in enumerate(_TS_CHARACTER_ORDER)}
+
+
+def _ts_field_order_key(name: str) -> tuple[tuple[int, ...], tuple[bool, ...]]:
+    """Sort key giving the TypeScript SDK's field order for ASCII names (non-ASCII names may not match)."""
+    return (
+        tuple(_TS_CHARACTER_RANK.get(c.lower(), len(_TS_CHARACTER_ORDER) + ord(c)) for c in name),
+        tuple(c.isupper() for c in name),
+    )
 
 
 # Simple representation of Outpoint
@@ -32,13 +48,14 @@ class Certificate:
 
     @classmethod
     def from_binary(cls, data: bytes) -> "Certificate":
+        """Parse a certificate from its binary form (the TypeScript SDK's toBinary layout)."""
         r = Reader(data)
         cert_type = base64.b64encode(r.read_bytes(32)).decode()
         serial_number = base64.b64encode(r.read_bytes(32)).decode()
         subject = PublicKey(r.read_bytes(33).hex())
         certifier = PublicKey(r.read_bytes(33).hex())
         txid = r.read_bytes(32).hex()
-        index = r.read_uint32_le()
+        index = r.read_var_int_num()
         revocation_outpoint = Outpoint(txid, index)
         num_fields = r.read_var_int_num()
         # Guard against a malformed/hostile field count. The Reader used here is
@@ -71,18 +88,38 @@ class Certificate:
         signature = r.read_bytes(72) if not r.eof() else None
         return cls(cert_type, serial_number, subject, certifier, revocation_outpoint, fields, signature)
 
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "Certificate":
+        """Create a Certificate from its TS wire form (TS ``Certificate.fromObject``).
+
+        ``revocationOutpoint`` is ``"<txid>.<index>"``; without an index it is index 0, as TS reads it.
+        ``signature`` is optional hex.
+        """
+        txid, _, index = data["revocationOutpoint"].partition(".")
+        signature = data.get("signature")
+        return cls(
+            data["type"],
+            data["serialNumber"],
+            PublicKey(data["subject"]),
+            PublicKey(data["certifier"]),
+            Outpoint(txid, int(index or 0)),
+            dict(data["fields"]),
+            bytes.fromhex(signature) if signature else None,
+        )
+
     def to_binary(self, include_signature: bool = True) -> bytes:
+        """Serialize as the TypeScript SDK does: varint output index, fields in its order, then the signature."""
         w = Writer()
         w.write(base64.b64decode(self.type))
         w.write(base64.b64decode(self.serial_number))
         w.write(bytes.fromhex(self.subject.hex()))
         w.write(bytes.fromhex(self.certifier.hex()))
         w.write(bytes.fromhex(self.revocation_outpoint.txid))
-        w.write_uint32_le(self.revocation_outpoint.index)
+        w.write_var_int_num(self.revocation_outpoint.index)
         w.write_var_int_num(len(self.fields))
-        for k, v in self.fields.items():
+        for k in sorted(self.fields, key=_ts_field_order_key):
             k_bytes = k.encode()
-            v_bytes = v.encode()
+            v_bytes = self.fields[k].encode()
             w.write_var_int_num(len(k_bytes))
             w.write(k_bytes)
             w.write_var_int_num(len(v_bytes))
@@ -92,17 +129,30 @@ class Certificate:
         return w.to_bytes()
 
     def verify(self) -> bool:
+        """Check the BRC-52 signature: the certifier's key derived for "anyone", over SHA-256."""
         if not self.signature:
             raise ValueError("Certificate is not signed.")
-        # Exclude signature for verification
-        data = self.to_binary(include_signature=False)
-        # Use DER signature and certifier public key
-        return self.certifier.verify(self.signature, data, hash256)
+        try:
+            invoice = f"2-certificate signature-{self.type} {self.serial_number}"
+            key = self.certifier.derive_child(PrivateKey(1), invoice)  # PrivateKey(1) is "anyone"
+            return key.verify(self.signature, self.to_binary(include_signature=False), sha256)
+        except Exception:
+            return False
 
-    def sign(self, certifier_wallet: PrivateKey) -> None:
+    def sign(self, certifier_wallet: Any) -> None:
+        """Sign as the certifier (BRC-52). Takes a wallet, as TypeScript does, or a PrivateKey."""
         if self.signature:
             raise ValueError("Certificate already signed.")
-        # Set certifier public key
-        self.certifier = certifier_wallet.public_key()
-        data = self.to_binary(include_signature=False)
-        self.signature = certifier_wallet.sign(data, hash256)
+        if isinstance(certifier_wallet, PrivateKey):
+            certifier_wallet = ProtoWallet(certifier_wallet)
+        self.certifier = PublicKey(certifier_wallet.get_public_key({"identityKey": True})["publicKey"])
+        result = certifier_wallet.create_signature(
+            {
+                "data": self.to_binary(include_signature=False),
+                "protocolID": [2, "certificate signature"],
+                "keyID": f"{self.type} {self.serial_number}",
+            }
+        )
+        if "signature" not in result:
+            raise ValueError(f"Certifier wallet did not sign the certificate: {result.get('error')}")
+        self.signature = bytes(result["signature"])
