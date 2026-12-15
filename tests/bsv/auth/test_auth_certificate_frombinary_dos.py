@@ -8,9 +8,9 @@ from bsv.utils import Writer
 
 
 def _valid_header_bytes() -> bytes:
-    """Build the fixed 166-byte Certificate header (everything before the
+    """Build the 163-byte Certificate header (everything before the
     field-count varint): type(32) + serial(32) + subject(33) + certifier(33)
-    + txid(32) + index(4). Real compressed public keys are used so that
+    + txid(32) + index(varint, 1 byte for index 1). Real compressed public keys are used so that
     from_binary() parses the header successfully and reaches the field loop.
     """
     w = Writer()
@@ -19,9 +19,9 @@ def _valid_header_bytes() -> bytes:
     w.write(bytes.fromhex(PrivateKey(10).public_key().hex()))  # subject (33)
     w.write(bytes.fromhex(PrivateKey(11).public_key().hex()))  # certifier (33)
     w.write(b"\x00" * 32)  # revocation txid
-    w.write_uint32_le(1)  # revocation index
+    w.write_var_int_num(1)  # revocation index
     header = w.to_bytes()
-    assert len(header) == 166
+    assert len(header) == 163
     return header
 
 

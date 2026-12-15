@@ -15,7 +15,23 @@ from .certificate import Certificate
 
 
 class VerifiableCertificate:
-    def __init__(self, cert: Certificate, keyring: Optional[dict[str, str]] = None):
+    def __init__(self, cert: Any, keyring: Optional[dict[str, str]] = None, *ts_args: Any):
+        """Build from (certificate, keyring), or from the TypeScript SDK's arguments:
+        (type, serialNumber, subject, certifier, revocationOutpoint, fields, keyring, signature).
+        """
+        if ts_args:
+            serial_number, subject, certifier, revocation_outpoint, fields, keyring, signature = (keyring, *ts_args)
+            cert = Certificate.from_dict(
+                {
+                    "type": cert,
+                    "serialNumber": serial_number,
+                    "subject": subject,
+                    "certifier": certifier,
+                    "revocationOutpoint": revocation_outpoint,
+                    "fields": fields,
+                    "signature": signature,
+                }
+            )
         self.certificate = cert  # Embedded base certificate
         self.keyring = keyring or {}  # field name -> base64 encrypted key
         self.decrypted_fields: dict[str, str] = {}
@@ -28,6 +44,7 @@ class VerifiableCertificate:
     def decrypt_fields(
         self, _ctx: Any, verifier_wallet: WalletInterface, privileged: bool = False, privileged_reason: str = ""
     ) -> dict[str, str]:
+        """Decrypt the fields the keyring reveals, using the verifier's wallet; return {field name: value}."""
         if not self.keyring:
             raise ValueError("A keyring is required to decrypt certificate fields for the verifier")
         decrypted_fields = {}
@@ -35,13 +52,6 @@ class VerifiableCertificate:
         subject_key = getattr(self.certificate, "subject", None)
         if subject_key is None:
             raise ValueError("Certificate subject is invalid or not initialized")
-        # Import CounterpartyType from key_deriver for consistency
-        from bsv.wallet.key_deriver import CounterpartyType
-
-        subject_counterparty = {  # Simulate Go's wallet.Counterparty
-            "type": CounterpartyType.OTHER,  # Go SDK: CounterpartyTypeOther = 3
-            "counterparty": subject_key,
-        }
         for field_name, encrypted_key_base64 in self.keyring.items():
             try:
                 encrypted_key_bytes = base64.b64decode(encrypted_key_base64)
@@ -51,20 +61,18 @@ class VerifiableCertificate:
                 field_name, getattr(self.certificate, "serial_number", "")
             )
             decrypt_args = {
-                "encryption_args": {
-                    "protocol_id": protocol_id,
-                    "key_id": key_id,
-                    "counterparty": subject_counterparty,
-                    "privileged": privileged,
-                    "privileged_reason": privileged_reason,
-                },
+                "protocolID": protocol_id,
+                "keyID": key_id,
+                "counterparty": subject_key.hex(),
+                "privileged": privileged,
+                "privilegedReason": privileged_reason,
                 "ciphertext": encrypted_key_bytes,
             }
             # decrypt expects (decrypt_args, originator=None)
             decrypt_result = verifier_wallet.decrypt(decrypt_args)
             if not decrypt_result or "plaintext" not in decrypt_result:
                 raise ValueError(f"Wallet decryption failed for field '{field_name}'")
-            field_revelation_key = decrypt_result["plaintext"]
+            field_revelation_key = bytes(decrypt_result["plaintext"])
             # Encrypted field value comes from the embedded certificate fields
             fields = getattr(self.certificate, "fields", {})
             encrypted_field_value_base64 = fields.get(field_name)
@@ -91,8 +99,7 @@ class VerifiableCertificate:
         """
         try:
             if hasattr(self.certificate, "verify"):
-                # Certificate.verify may accept optional ctx; pass through None
-                return bool(self.certificate.verify(None))
+                return bool(self.certificate.verify())
         except Exception:
             return False
         return False

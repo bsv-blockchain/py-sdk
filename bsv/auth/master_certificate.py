@@ -5,7 +5,7 @@ from typing import Any, Callable, Dict, List, Optional
 from bsv.auth.cert_encryption import get_certificate_encryption_details
 from bsv.encrypted_message import EncryptedMessage
 
-from .certificate import Certificate
+from .certificate import Certificate, Outpoint
 
 Base64String = str
 CertificateFieldNameUnder50Bytes = str
@@ -42,6 +42,7 @@ class MasterCertificate(Certificate):
         privileged: bool = False,
         privileged_reason: Optional[str] = None,
     ) -> dict[str, Any]:
+        """Encrypt each field with a new key, and each key for certifier_or_subject (the master keyring)."""
         certificate_fields: dict[CertificateFieldNameUnder50Bytes, Base64String] = {}
         master_keyring: dict[CertificateFieldNameUnder50Bytes, Base64String] = {}
         for field_name, field_value in fields.items():
@@ -61,7 +62,7 @@ class MasterCertificate(Certificate):
             }
             # wallet.encrypt(args, originator) - originator is optional
             encrypt_result = creator_wallet.encrypt(encrypt_args)
-            encrypted_key_bytes = encrypt_result["ciphertext"]
+            encrypted_key_bytes = bytes(encrypt_result["ciphertext"])
             encrypted_key_b64 = base64.b64encode(encrypted_key_bytes).decode("utf-8")
             master_keyring[field_name] = encrypted_key_b64
         return {"certificateFields": certificate_fields, "masterKeyring": master_keyring}
@@ -137,7 +138,7 @@ class MasterCertificate(Certificate):
             sig_args = {
                 "protocolID": [2, "certificate signature"],
                 "keyID": f"{certificate_type} {final_serial_number}",
-                "counterparty": {"type": 2},  # CounterpartyType.ANYONE
+                "counterparty": "anyone",
                 "data": data_to_sign,
             }
             sig_res = None
@@ -167,11 +168,17 @@ class MasterCertificate(Certificate):
         get_revocation_outpoint: Optional[Callable[[str], Any]] = None,
         serial_number: Optional[str] = None,
     ) -> "MasterCertificate":
+        """Issue a signed MasterCertificate for subject.
+
+        Without get_revocation_outpoint, the outpoint is the TypeScript SDK's default: txid 00..00, index 0.
+        """
         final_serial_number = serial_number or base64.b64encode(os.urandom(32)).decode("utf-8")
         field_result = MasterCertificate.create_certificate_fields(certifier_wallet, subject, fields)
         certificate_fields = field_result["certificateFields"]
         master_keyring = field_result["masterKeyring"]
-        revocation_outpoint = get_revocation_outpoint(final_serial_number) if get_revocation_outpoint else None
+        revocation_outpoint = (
+            get_revocation_outpoint(final_serial_number) if get_revocation_outpoint else Outpoint("00" * 32, 0)
+        )
 
         certifier_pubkey = MasterCertificate._resolve_public_key(certifier_wallet)
         if certifier_pubkey is None:
@@ -227,7 +234,8 @@ class MasterCertificate(Certificate):
         decrypt_result = subject_or_certifier_wallet.decrypt(decrypt_args)
         if not decrypt_result or "plaintext" not in decrypt_result:
             raise NotImplementedError("wallet.decrypt implementation is required")
-        field_revelation_key = decrypt_result["plaintext"]
+        # Older keyrings can hold the key without its leading zero bytes; restore them, as TS does.
+        field_revelation_key = bytes(decrypt_result["plaintext"]).rjust(32, b"\x00")
         encrypted_field_bytes = base64.b64decode(encrypted_field_value)
         decrypted_field_bytes = EncryptedMessage.aes_gcm_decrypt(field_revelation_key, encrypted_field_bytes)
         return {
@@ -303,7 +311,7 @@ class MasterCertificate(Certificate):
             }
             # wallet.encrypt(args, originator) - originator is optional
             encrypt_result = subject_wallet.encrypt(encrypt_args)
-            encrypted_key_bytes = encrypt_result["ciphertext"]
+            encrypted_key_bytes = bytes(encrypt_result["ciphertext"])
             encrypted_key_b64 = base64.b64encode(encrypted_key_bytes).decode("utf-8")
             keyring_for_verifier[field_name] = encrypted_key_b64
         return keyring_for_verifier
