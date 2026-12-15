@@ -46,6 +46,23 @@ def test_from_dict_without_signature():
 
 
 @pytest.mark.parametrize("vector", CERTIFICATES, ids=[v["id"] for v in CERTIFICATES])
+def test_constructor_accepts_outpoint_string(vector):
+    # py-wallet-toolbox builds certificates this way, with the BRC-100 "txid.index" string.
+    c = vector["certificate"]
+    cert = Certificate(
+        c["type"],
+        c["serialNumber"],
+        PublicKey(c["subject"]),
+        PublicKey(c["certifier"]),
+        c["revocationOutpoint"],
+        c["fields"],
+        bytes.fromhex(c["signature"]),
+    )
+    assert cert.revocation_outpoint == Outpoint(c["revocationOutpoint"][:64], OUTPUT_INDEX[vector["id"]])
+    assert cert.verify() is True
+
+
+@pytest.mark.parametrize("vector", CERTIFICATES, ids=[v["id"] for v in CERTIFICATES])
 def test_to_binary_matches_ts_bytes(vector):
     cert = Certificate.from_dict(vector["certificate"])
     assert cert.to_binary(include_signature=False).hex() == vector["preimageHex"]

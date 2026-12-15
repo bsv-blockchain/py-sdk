@@ -34,7 +34,7 @@ class Certificate:
         serial_number: str,
         subject: PublicKey,
         certifier: PublicKey,
-        revocation_outpoint: Optional[Outpoint],
+        revocation_outpoint: Optional[Outpoint | str],
         fields: dict[str, str],
         signature: Optional[bytes] = None,
     ):
@@ -42,6 +42,10 @@ class Certificate:
         self.serial_number = serial_number  # base64 string
         self.subject = subject
         self.certifier = certifier
+        if isinstance(revocation_outpoint, str):
+            # The TypeScript/BRC-100 form "<txid>.<index>"; without an index it is index 0, as TS reads it.
+            txid, _, index = revocation_outpoint.partition(".")
+            revocation_outpoint = Outpoint(txid, int(index or 0))
         self.revocation_outpoint = revocation_outpoint
         self.fields = fields  # {field_name: base64_encrypted_value}
         self.signature = signature
@@ -92,17 +96,15 @@ class Certificate:
     def from_dict(cls, data: dict[str, Any]) -> "Certificate":
         """Create a Certificate from its TS wire form (TS ``Certificate.fromObject``).
 
-        ``revocationOutpoint`` is ``"<txid>.<index>"``; without an index it is index 0, as TS reads it.
-        ``signature`` is optional hex.
+        ``revocationOutpoint`` is ``"<txid>.<index>"`` (parsed by the constructor). ``signature`` is optional hex.
         """
-        txid, _, index = data["revocationOutpoint"].partition(".")
         signature = data.get("signature")
         return cls(
             data["type"],
             data["serialNumber"],
             PublicKey(data["subject"]),
             PublicKey(data["certifier"]),
-            Outpoint(txid, int(index or 0)),
+            data["revocationOutpoint"],
             dict(data["fields"]),
             bytes.fromhex(signature) if signature else None,
         )
