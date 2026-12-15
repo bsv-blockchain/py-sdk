@@ -14,6 +14,7 @@ from bsv.constants import SIGHASH
 from bsv.hash import hash256
 from bsv.keys import PrivateKey
 from bsv.native import NATIVE_AVAILABLE
+from bsv.script import spend as spend_mod
 from bsv.script.script import Script
 from bsv.script.spend import Spend
 from bsv.script.type import P2PKH
@@ -28,6 +29,11 @@ from bsv.transaction_preimage import (
     tx_preimage,
     tx_preimage_cached,
 )
+
+# Patch modules, not dotted strings: on Python 3.10, mock resolves
+# "bsv.script.spend" through the attribute bsv.script, which is the
+# bsv.script.script module, and bsv._legacy_transaction is not an attribute of bsv.
+legacy_tx_mod = sys.modules["bsv._legacy_transaction"]
 
 # Tests that drive the C extension directly (or spy on it) cannot run on a
 # pure-Python install. NATIVE_AVAILABLE is purely "did `import _bsv_native`
@@ -149,7 +155,7 @@ class TestVerifyCorrectness:
         tx = _make_spending_tx(priv_key, num_inputs, sighash=sighash)
         for tx_input in tx.inputs:
             tx_input.source_txid = None
-        with patch("bsv.script.spend._USE_NATIVE_VM", use_native):
+        with patch.object(spend_mod, "_USE_NATIVE_VM", use_native):
             assert await tx.verify(GullibleHeadersClient(), scripts_only=True) is True
 
     @pytest.mark.asyncio
@@ -217,7 +223,7 @@ class TestVerifyParity:
 
         result_default = await tx.verify(ct, scripts_only=True)
 
-        with patch("bsv.script.spend._USE_NATIVE_VM", False):
+        with patch.object(spend_mod, "_USE_NATIVE_VM", False):
             result_python = await tx.verify(ct, scripts_only=True)
 
         assert result_default == result_python is True
@@ -236,7 +242,7 @@ class TestVerifyParity:
 
         result_default = await tx.verify(ct, scripts_only=True)
 
-        with patch("bsv.script.spend._USE_NATIVE_VM", False):
+        with patch.object(spend_mod, "_USE_NATIVE_VM", False):
             result_python = await tx.verify(ct, scripts_only=True)
 
         assert result_default == result_python is True
@@ -328,7 +334,7 @@ class TestLegacySpend:
             "allInputs": tx.inputs,
         }
 
-        with patch("bsv.script.spend._USE_NATIVE_VM", use_native):
+        with patch.object(spend_mod, "_USE_NATIVE_VM", use_native):
             assert Spend(params).validate() is True
 
     @pytest.mark.parametrize("index", [2, 5, -1])
@@ -496,7 +502,7 @@ class TestVerifyOrdering:
         source_tx.verify = spy
         ct = GullibleHeadersClient()
 
-        with patch("bsv._legacy_transaction.build_verification_context", side_effect=tracking_build):
+        with patch.object(legacy_tx_mod, "build_verification_context", side_effect=tracking_build):
             assert await tx.verify(ct, scripts_only=True) is True
 
         assert refs, "the tracking builder was never called"
@@ -597,7 +603,7 @@ class TestComplexityAssertions:
                 spending_ctx_calls["count"] += 1
             return original(inputs, *a, **kw)
 
-        with patch("bsv._legacy_transaction.build_verification_context", side_effect=spy):
+        with patch.object(legacy_tx_mod, "build_verification_context", side_effect=spy):
             await tx.verify(ct, scripts_only=True)
 
         assert spending_ctx_calls["count"] == 1
@@ -649,7 +655,7 @@ class TestComplexityAssertions:
 
         with (
             patch.object(TransactionOutput, "serialize", counting_serialize),
-            patch("bsv.script.spend._USE_NATIVE_VM", use_native),
+            patch.object(spend_mod, "_USE_NATIVE_VM", use_native),
         ):
             assert await tx.verify(GullibleHeadersClient(), scripts_only=True) is True
 
@@ -950,7 +956,7 @@ class TestWireRoundTrip:
             inp.source_transaction = source_tx
 
         ct = GullibleHeadersClient()
-        with patch("bsv.script.spend._USE_NATIVE_VM", False):
+        with patch.object(spend_mod, "_USE_NATIVE_VM", False):
             assert await restored.verify(ct, scripts_only=True) is True
 
 
@@ -975,7 +981,7 @@ class TestEmptyInputsNoContext:
             return original(inputs, *a, **kw)
 
         ct = GullibleHeadersClient()
-        with patch("bsv._legacy_transaction.build_verification_context", side_effect=spy):
+        with patch.object(legacy_tx_mod, "build_verification_context", side_effect=spy):
             await source_tx.verify(ct, scripts_only=True)
 
         assert calls["count"] == 0, "build_verification_context should not be called for zero-input tx"
@@ -1007,7 +1013,7 @@ class TestNativeLazyParse:
             calls.append(args)
             return original_validate(*args)
 
-        with patch("bsv.script.spend._bsv_native") as mock_mod:
+        with patch.object(spend_mod, "_bsv_native") as mock_mod:
             mock_mod.spend_validate = spy
             await tx.verify(ct, scripts_only=True)
 

@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from bsv.constants import SIGHASH
 from bsv.keys import PrivateKey
+from bsv.script import spend as spend_mod
 from bsv.script.type import P2PKH
 from bsv.spv import GullibleHeadersClient
 from bsv.transaction import Transaction
@@ -77,7 +78,7 @@ async def main():
 
     print("\n=== Pure-Python VM verify ===")
     python_times = {}
-    with patch("bsv.script.spend._USE_NATIVE_VM", False):
+    with patch.object(spend_mod, "_USE_NATIVE_VM", False):
         for n in sizes:
             python_times[n] = await bench_verify(txs[n], f"N={n:>4}", runs=5 if n <= 100 else 1)
 
