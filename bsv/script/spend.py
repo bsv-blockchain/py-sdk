@@ -8,7 +8,7 @@ from ..keys import PublicKey
 from ..native import NATIVE_AVAILABLE as _USE_NATIVE_VM
 from ..native import NATIVE_MODULE as _bsv_native
 from ..transaction_input import TransactionInput
-from ..transaction_preimage import tx_preimage
+from ..transaction_preimage import tx_preimage, tx_preimage_cached
 from ..utils import deserialize_ecdsa_der, encode_pushdata, serialize_ecdsa_der, unsigned_to_bytes
 from .script import Script, ScriptChunk
 
@@ -82,6 +82,12 @@ class Spend:
         self.unlocking_script: Script = Script(params["unlockingScript"].serialize())
         self.input_sequence = params["inputSequence"]
         self.lock_time = params["lockTime"]
+        self.all_inputs = params.get("allInputs")
+        self._verification_context = params.get("verificationContext")
+        # Checked once here so the native and pure-Python paths agree: each would
+        # otherwise fail differently, or not at all, for an index outside allInputs.
+        if self.all_inputs is not None and not 0 <= self.input_index < len(self.all_inputs):
+            raise IndexError(f"inputIndex {self.input_index} out of range for {len(self.all_inputs)} allInputs")
 
         self.context: Literal["UnlockingScript", "LockingScript"] = "UnlockingScript"
         self.program_counter = 0
@@ -890,6 +896,32 @@ class Spend:
         unlock_chunks = to_native(self.unlocking_script.chunks)
         lock_chunks = to_native(self.locking_script.chunks)
 
+        ctx = self._verification_context
+        if ctx is not None:
+            return _bsv_native.spend_validate(
+                unlock_chunks,
+                lock_chunks,
+                self.transaction_version,
+                self.source_txid,
+                self.source_output_index,
+                self.lock_time,
+                self.input_index,
+                self.input_sequence,
+                self.source_satoshis,
+                [],
+                ctx.serialized_outputs,
+                ctx.shared_hashes,
+                ctx.native_inputs,
+            )
+
+        # Mirror verify_signature(): allInputs without a context is authoritative,
+        # otherwise native would digest a short input list and disagree with the
+        # pure-Python path on the very same signature.
+        if self.all_inputs is not None:
+            siblings = [inp for i, inp in enumerate(self.all_inputs) if i != self.input_index]
+        else:
+            siblings = self.other_inputs
+
         other_inputs_tuples = [
             (
                 inp.source_txid,
@@ -899,7 +931,7 @@ class Spend:
                 inp.sequence,
                 int(inp.sighash),
             )
-            for inp in self.other_inputs
+            for inp in siblings
         ]
         outputs_bytes = [out.serialize() for out in self.outputs]
 
@@ -1178,10 +1210,29 @@ class Spend:
         current_input.locking_script = sub_script
         current_input.satoshis = self.source_satoshis
 
-        inputs = self.other_inputs[:]
-        inputs.insert(self.input_index, current_input)
+        ctx = self._verification_context
+        if ctx is not None:
+            preimage = tx_preimage_cached(
+                self.input_index,
+                current_input,
+                ctx.all_inputs,
+                self.outputs,
+                ctx.serialized_outputs,
+                self.transaction_version,
+                self.lock_time,
+                ctx.sighash_cache,
+            )
+        elif self.all_inputs is not None:
+            # allInputs without a context: honour it rather than silently falling
+            # back to otherInputs, which would build a wrong (short) preimage.
+            inputs = list(self.all_inputs)
+            inputs[self.input_index] = current_input
+            preimage = tx_preimage(self.input_index, inputs, self.outputs, self.transaction_version, self.lock_time)
+        else:
+            inputs = self.other_inputs[:]
+            inputs.insert(self.input_index, current_input)
+            preimage = tx_preimage(self.input_index, inputs, self.outputs, self.transaction_version, self.lock_time)
 
-        preimage = tx_preimage(self.input_index, inputs, self.outputs, self.transaction_version, self.lock_time)
         return PublicKey(pub_key).verify(self.normalize_low_s(sig[:-1]), preimage)
 
     @classmethod
