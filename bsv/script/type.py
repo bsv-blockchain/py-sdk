@@ -240,14 +240,11 @@ class RPuzzle(ScriptTemplate):
 
         :param k: The K-value used to unlock the R-puzzle.
         :param private_key: The private key used for signing the transaction.
-            When omitted, a new key is generated for this unlocking template.
+            When omitted, each ``sign()`` call generates a new key, so signatures that share ``k`` never share a key.
         :param sign_outputs: The signature scope for outputs ('all', 'none', 'single').
         :param anyone_can_pay: Flag indicating if the signature allows for other inputs to be added later.
         :returns: An object containing the `sign` and `estimate_length` functions.
         """
-        # A default of PrivateKey() would run at import and be reused by every caller.
-        if private_key is None:
-            private_key = PrivateKey()
 
         def sign(tx, input_index) -> Script:
             sighash = SIGHASH.FORKID
@@ -264,8 +261,10 @@ class RPuzzle(ScriptTemplate):
 
             preimage = tx.preimage(input_index)
 
-            sig = private_key.sign(preimage, hasher=hash256, k=k) + sighash.to_bytes(1, "little")
-            pubkey_for_script = private_key.public_key().serialize()
+            # An omitted key is created per signature, so no two signatures share both k and key.
+            key = private_key if private_key is not None else PrivateKey()
+            sig = key.sign(preimage, hasher=hash256, k=k) + sighash.to_bytes(1, "little")
+            pubkey_for_script = key.public_key().serialize()
 
             return Script(encode_pushdata(sig) + encode_pushdata(pubkey_for_script))
 
