@@ -20,11 +20,19 @@ import sys
 
 import pytest
 
-import _bsv_native
 import bsv.curve  # ensure the submodule is imported into sys.modules
 import bsv.keys
 from bsv.hash import hash256 as py_hash256
 from bsv.keys import PrivateKey, PublicKey, recover_public_key
+
+# Use the SDK's own availability check rather than a bare import: the
+# _bsv_native/ source directory imports fine as a namespace package when no
+# extension is compiled, so `import _bsv_native` succeeding proves nothing.
+# bsv.native probes for a real symbol and handles both cases.
+from bsv.native import NATIVE_AVAILABLE
+from bsv.native import NATIVE_MODULE as _bsv_native
+
+requires_native = pytest.mark.skipif(not NATIVE_AVAILABLE, reason="native extension not available")
 
 # bsv/__init__.py re-exports the ``curve`` namedtuple, which shadows the
 # ``bsv.curve`` submodule attribute — so ``import bsv.curve as curve_mod`` would
@@ -154,6 +162,7 @@ class TestPurePythonRoundTrips:
 # ═══════════════════════════════════════════════════════════════════════
 
 
+@requires_native
 class TestNativePythonEquivalence:
     @pytest.mark.parametrize("secret_hex", SECRETS)
     def test_pubkey_and_address_match_native(self, monkeypatch, secret_hex):
@@ -221,6 +230,7 @@ class TestNativePythonEquivalence:
 # ═══════════════════════════════════════════════════════════════════════
 
 
+@requires_native
 class TestCurveMathEquivalence:
     @pytest.mark.parametrize("scalar", [1, 2, 7, 255, 0x123456789ABCDEF, curve_mod.curve.n - 1])
     def test_curve_multiply_matches_native(self, monkeypatch, scalar):
