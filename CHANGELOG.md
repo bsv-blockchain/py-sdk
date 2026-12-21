@@ -50,6 +50,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - **`RPuzzle.unlock()` no longer creates a private key at import** (#252) — `private_key` defaults to `None`, and a fresh `PrivateKey` is created only when `unlock()` is called without one. Separate calls no longer share one function-default key.
+- **`RPuzzle.unlock()` without a key creates a new key for each signature** (#262) — one unlocking template used for several inputs, or for signing again, no longer signs with the same key each time. A key passed to `unlock()` is used as before.
 - **`Transaction.verify()` with inputs whose source transaction was attached later** (#261) — an input built without `source_txid` and given its `source_transaction` afterwards now verifies with any number of inputs; with more than one such input, verification raised.
 
 ---
