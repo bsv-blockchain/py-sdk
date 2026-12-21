@@ -72,7 +72,8 @@ class VerifiableCertificate:
             decrypt_result = verifier_wallet.decrypt(decrypt_args)
             if not decrypt_result or "plaintext" not in decrypt_result:
                 raise ValueError(f"Wallet decryption failed for field '{field_name}'")
-            field_revelation_key = bytes(decrypt_result["plaintext"])
+            # Older keyrings can hold the key without its leading zero bytes; restore them, as decrypt_field does.
+            field_revelation_key = bytes(decrypt_result["plaintext"]).rjust(32, b"\x00")
             # Encrypted field value comes from the embedded certificate fields
             fields = getattr(self.certificate, "fields", {})
             encrypted_field_value_base64 = fields.get(field_name)

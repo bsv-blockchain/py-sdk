@@ -2,8 +2,9 @@ import base64
 
 import pytest
 
-from bsv.auth.certificate import Outpoint
+from bsv.auth.certificate import Certificate, Outpoint
 from bsv.auth.master_certificate import MasterCertificate
+from bsv.auth.verifiable_certificate import VerifiableCertificate
 from bsv.encrypted_message import EncryptedMessage
 from bsv.keys import PrivateKey
 from bsv.wallet import ProtoWallet
@@ -264,3 +265,21 @@ def test_decrypt_field_pads_short_revelation_key():
 
     assert out["fieldRevelationKey"] == key
     assert out["decryptedFieldValue"] == "Alice"
+
+
+def test_verifiable_decrypt_fields_pads_short_revelation_key():
+    # The verifier keyring can hold the same short key; decrypt_fields pads it as decrypt_field does.
+    key = b"\x00" + bytes(range(1, 32))
+    field_value = base64.b64encode(EncryptedMessage.aes_gcm_encrypt(key, b"Alice")).decode()
+    keyring = {"name": base64.b64encode(b"ENC:" + key[1:]).decode()}
+    zeros = base64.b64encode(bytes(32)).decode()
+    cert = Certificate(
+        zeros,
+        zeros,
+        PrivateKey(1).public_key(),
+        PrivateKey(2).public_key(),
+        Outpoint("00" * 32, 0),
+        {"name": field_value},
+    )
+
+    assert VerifiableCertificate(cert, keyring).decrypt_fields(None, EchoWallet()) == {"name": "Alice"}
