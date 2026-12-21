@@ -43,9 +43,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- **`Peer` validates certificates with the TypeScript SDK's rules** (#258) — `Peer` reported every certificate as invalid, including genuine ones: a certificate received as JSON failed the subject check and had its signature skipped, and a keyring that does not decrypt passed the field checks. `Peer` now uses `bsv.auth.utils.validate_certificates`, which applies the rules of TypeScript's `validateCertificates`: 1 to 100 certificates, subject equal to the sender, a valid BRC-52 signature, a requested certifier and type, a keyring that decrypts, and revealed fields within those requested. As in TypeScript, certificates in an `initialResponse` are ignored when the peer requested no certifiers. `Peer` still only logs a warning when validation fails (#256).
+
 ### Changed
 
 - **`Transaction.verify()` is linear in the number of inputs** (#261) — the BIP143 data every input shares (hashPrevouts, hashSequence, hashOutputs, the serialized outputs, and the inputs in the C extension's format) is prepared once per call instead of once per input, and the C extension no longer parses every other input for each BIP143 signature. A 2,000-input P2PKH transaction verifies about 18 times faster with the C extension and about 11 times faster with the Python script VM. Each input's scripts are now validated before any source transaction is verified, so a transaction with a wrong signature is rejected before its source transactions are checked; the result is the same. Missing input data (source transaction, unlocking script, or a source output without a locking script or amount) raises `ValueError` before anything is validated.
+- **Certificates use BRC-52 signatures and the TypeScript byte format** (#258) — `Certificate.sign` and `verify` used the certifier's raw key over double SHA-256, a 4-byte output index and fields in insertion order, so py-sdk and the TypeScript SDK rejected each other's certificates. They now use the certifier's key derived for "anyone" over SHA-256, a varint output index and the TypeScript field order (exact for ASCII field names). **Certificates signed by earlier py-sdk versions no longer verify.** `sign` also accepts a wallet; `Certificate` also accepts the revocation outpoint as a `"txid.index"` string, and `Certificate.from_dict` reads the TypeScript wire form; `VerifiableCertificate` also accepts the TypeScript constructor arguments. `MasterCertificate` and `VerifiableCertificate.decrypt_fields` now work with `ProtoWallet` (security level 2, camelCase arguments), and `get_verifiable_certificates` uses the BRC-100 argument names `fieldsToReveal` and `keyringForVerifier`.
 
 ### Fixed
 
