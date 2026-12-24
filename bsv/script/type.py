@@ -237,6 +237,7 @@ class RPuzzle(ScriptTemplate):
     ):
         """
         Creates a function that generates an R puzzle unlocking script along with its signature and length estimation.
+        Anyone who knows ``k`` can compute ``private_key`` from the signature, so pass only a throwaway key.
 
         :param k: The K-value used to unlock the R-puzzle.
         :param private_key: The private key used for signing the transaction.

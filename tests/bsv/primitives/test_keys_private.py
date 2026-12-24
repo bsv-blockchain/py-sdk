@@ -3,9 +3,17 @@ Tests for py-sdk/bsv/keys.py - PrivateKey operations
 Ported from ts-sdk/src/primitives/__tests/PrivateKey.test.ts
 """
 
+import sys
+
 import pytest
 
+from bsv.base58 import base58check_encode
+from bsv.curve import curve
 from bsv.keys import PrivateKey, PublicKey
+
+# ``bsv.curve`` as an attribute is the curve parameters, not the module, so fetch the modules from sys.modules.
+curve_mod = sys.modules["bsv.curve"]
+keys_mod = sys.modules["bsv.keys"]
 
 
 class TestPrivateKey:
@@ -161,3 +169,70 @@ class TestPrivateKey:
         invoice2 = "invoice-456"
         child2 = root_priv.derive_child(counterparty_pub, invoice2)
         assert child1a.hex() != child2.hex()
+
+
+@pytest.fixture(params=["default", "python"])
+def backend(request, monkeypatch):
+    """Run a test with the default crypto backend, then with the pure Python one."""
+    if request.param == "python":
+        monkeypatch.setattr(keys_mod, "_CRYPTO_BACKEND", "python")
+        monkeypatch.setattr(curve_mod, "_CRYPTO_BACKEND", "python")
+
+
+N_BYTES = curve.n.to_bytes(32, "big")
+
+
+class TestInputRange:
+    """Private keys and custom nonces must be in the range 1 to n-1."""
+
+    @pytest.mark.parametrize(
+        "secret",
+        [
+            *(-1, 0, curve.n, curve.n + 1, 2**256 - 1, 2**256),
+            *(b"", bytes(32), N_BYTES, b"\x01" * 31, b"\x01" * 33),
+            base58check_encode(b"\x80" + bytes(32) + b"\x01"),
+            base58check_encode(b"\x80" + N_BYTES + b"\x01"),
+        ],
+    )
+    def test_out_of_range_private_key_is_rejected(self, backend, secret):
+        with pytest.raises(ValueError, match="private key must be 32 bytes in the range 1 to n-1"):
+            PrivateKey(secret)
+
+    @pytest.mark.parametrize("secret", [1, curve.n - 1])
+    def test_private_key_range_limits_are_accepted(self, backend, secret):
+        key = PrivateKey(secret)
+        assert key.int() == secret
+        assert PrivateKey(key.wif()) == PrivateKey(key.serialize()) == key
+
+    @pytest.mark.parametrize("k", [-1, 0, curve.n, curve.n + 1, 2**256])
+    def test_out_of_range_custom_k_is_rejected(self, backend, k):
+        with pytest.raises(ValueError, match="k must be in the range 1 to n-1"):
+            PrivateKey(42).sign(b"message", k=k)
+
+    @pytest.mark.parametrize("k", [1, curve.n - 1])
+    def test_custom_k_range_limits_are_accepted(self, backend, k):
+        key = PrivateKey(42)
+        assert key.verify(key.sign(b"message", k=k), b"message")
+
+
+@pytest.mark.parametrize(
+    "digest, r, s, recovery_id",
+    [
+        (
+            curve.n,
+            "a0b37f8fba683cc68f6574cd43b39f0343a50008bf6ccea9d13231d9e7e2e1e4",
+            "11edc8d307254296264aebfc3dc76cd8b668373a072fd64665b50000e9fcce52",
+            "01",
+        ),
+        (
+            2**256 - 1,
+            "7cb38cc5712e9e11a767615f6080dbc111c9cdd613eb98999fd92a86bafd4540",
+            "7923ca1f4d03471d2866f776ef8a6d3cac099b427331aeb245aa9dafeddcf115",
+            "00",
+        ),
+    ],
+)
+def test_rfc6979_reduces_the_digest_mod_n(backend, digest, r, s, recovery_id):
+    """The signatures the TS and Go SDKs make with key 1 for digests that are not below n."""
+    signature = PrivateKey(1).sign_recoverable(digest.to_bytes(32, "big"), hasher=None)
+    assert signature.hex() == r + s + recovery_id
