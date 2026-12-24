@@ -178,31 +178,31 @@ class TestECDSARecoverable:
         assert decoded_rec_id == rec_id
 
     def test_serialize_recoverable_invalid_rec_id_raises(self):
-        """Test that invalid recovery ID raises AssertionError."""
+        """Test that invalid recovery ID raises ValueError."""
         signature = (12345, 67890, 4)  # Invalid: must be 0-3
-        with pytest.raises(AssertionError, match="invalid recovery id"):
+        with pytest.raises(ValueError, match="invalid recovery id"):
             serialize_ecdsa_recoverable(signature)
 
     def test_serialize_recoverable_negative_rec_id_raises(self):
-        """Test that negative recovery ID raises AssertionError."""
+        """Test that negative recovery ID raises ValueError."""
         signature = (12345, 67890, -1)
-        with pytest.raises(AssertionError, match="invalid recovery id"):
+        with pytest.raises(ValueError, match="invalid recovery id"):
             serialize_ecdsa_recoverable(signature)
 
     def test_deserialize_recoverable_invalid_length_raises(self):
-        """Test that wrong length raises AssertionError."""
-        with pytest.raises(AssertionError, match="invalid length"):
+        """Test that wrong length raises ValueError."""
+        with pytest.raises(ValueError, match="invalid length"):
             deserialize_ecdsa_recoverable(b"\x00" * 64)  # Too short
 
     def test_deserialize_recoverable_too_long_raises(self):
-        """Test that too long signature raises AssertionError."""
-        with pytest.raises(AssertionError, match="invalid length"):
+        """Test that too long signature raises ValueError."""
+        with pytest.raises(ValueError, match="invalid length"):
             deserialize_ecdsa_recoverable(b"\x00" * 66)
 
     def test_deserialize_recoverable_invalid_rec_id_raises(self):
-        """Test that invalid recovery ID in data raises AssertionError."""
+        """Test that invalid recovery ID in data raises ValueError."""
         invalid_sig = b"\x00" * 64 + b"\x04"
-        with pytest.raises(AssertionError, match="invalid recovery id"):
+        with pytest.raises(ValueError, match="invalid recovery id"):
             deserialize_ecdsa_recoverable(invalid_sig)
 
     def test_serialize_recoverable_large_values(self):
@@ -298,21 +298,21 @@ class TestStringifyRecoverable:
         assert rec_orig == rec_new
 
     def test_unstringify_invalid_length_raises(self):
-        """Test that invalid length base64 raises AssertionError."""
+        """Test that invalid length base64 raises ValueError."""
         import base64
 
         invalid_b64 = base64.b64encode(b"\x00" * 64).decode("ascii")  # Too short
-        with pytest.raises(AssertionError, match="invalid length"):
+        with pytest.raises(ValueError, match="invalid length"):
             unstringify_ecdsa_recoverable(invalid_b64)
 
     def test_unstringify_invalid_prefix_raises(self):
-        """Test that invalid prefix raises AssertionError."""
+        """Test that invalid prefix raises ValueError."""
         import base64
 
         # Create signature with invalid prefix (< 27 or >= 35)
         invalid_sig = b"\x00" + b"\x00" * 64
         invalid_b64 = base64.b64encode(invalid_sig).decode("ascii")
-        with pytest.raises(AssertionError, match="invalid recoverable ECDSA signature prefix"):
+        with pytest.raises(ValueError, match="invalid recoverable ECDSA signature prefix"):
             unstringify_ecdsa_recoverable(invalid_b64)
 
     def test_unstringify_invalid_base64_raises(self):

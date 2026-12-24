@@ -132,9 +132,9 @@ def test_wordlist():
     assert WordList.get_word(9) == "abuse"
     assert WordList.get_word(b"\x01\x02") == "cake"
     assert WordList.get_word(2047) == "zoo"
-    with pytest.raises(AssertionError, match=r"index out of range"):
+    with pytest.raises(ValueError, match=r"index out of range"):
         WordList.get_word(2048)
-    with pytest.raises(AssertionError, match=r"wordlist not supported"):
+    with pytest.raises(ValueError, match=r"wordlist not supported"):
         WordList.get_word(0, "zh-tw")
 
     assert WordList.index_word("abandon") == 0
@@ -170,9 +170,9 @@ def test_mnemonic():
     assert seed_from_mnemonic(mnemonic).hex() == sd1
     assert seed_from_mnemonic(mnemonic, passphrase=TEST_PASSPHRASE_BITCOIN).hex() == sd2
 
-    with pytest.raises(AssertionError, match=r"invalid mnemonic, bad entropy bit length"):
+    with pytest.raises(ValueError, match=r"invalid mnemonic, bad entropy bit length"):
         validate_mnemonic("license expire dragon express pulse behave sibling draft vessel")
-    with pytest.raises(AssertionError, match=r"invalid mnemonic, checksum mismatch"):
+    with pytest.raises(ValueError, match=r"invalid mnemonic, checksum mismatch"):
         validate_mnemonic("dignity candy ostrich wide enrich bubble solid sun cannon deposit merge replace")
 
     path = "m/44'/0'/0'/0/0"

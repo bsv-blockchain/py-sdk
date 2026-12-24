@@ -50,6 +50,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - **`RPuzzle.unlock()` no longer creates a private key at import** (#252) — `private_key` defaults to `None`, and a fresh `PrivateKey` is created only when `unlock()` is called without one. Separate calls no longer share one function-default key.
+- **Input checks stay on under `python -O`** (#264) — the checks in ECIES decryption (including the MAC check), BIP32, BIP39, elliptic curve point arithmetic, recoverable signature parsing, `encode_pushdata()`, and `ProtoWallet` were `assert` statements, which `python -O` and `PYTHONOPTIMIZE` strip. They now raise `ValueError`, or `TypeError` for an argument of the wrong type, instead of `AssertionError`. Code that catches `AssertionError` from these functions needs to catch the new types.
+- **`mnemonic_from_entropy()` rejects empty entropy** (#264) — `b""` and `""` returned a mnemonic made from new random entropy; they now raise `ValueError`. `None` still generates random entropy.
 - **`Transaction.verify()` with inputs whose source transaction was attached later** (#261) — an input built without `source_txid` and given its `source_transaction` afterwards now verifies with any number of inputs; with more than one such input, verification raised.
 
 ---

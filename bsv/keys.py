@@ -448,14 +448,17 @@ class PrivateKey:
         """
         Electrum ECIES (aka BIE1) decryption
         """
-        assert len(message) >= 85, "invalid encrypted length"
+        if len(message) < 85:
+            raise ValueError("invalid encrypted length")
         encrypted, mac = message[:-32], message[-32:]
         magic_bytes, ephemeral_public_key, cipher = encrypted[:4], PublicKey(encrypted[4:37]), encrypted[37:]
-        assert magic_bytes.decode("utf-8") == "BIE1", "invalid magic bytes"
+        if magic_bytes != b"BIE1":
+            raise ValueError("invalid magic bytes")
         ecdh_key = self.derive_shared_secret(ephemeral_public_key)
         key = hashlib.sha512(ecdh_key).digest()
         iv, key_e, key_m = key[0:16], key[16:32], key[32:]
-        assert hmac.new(key_m, encrypted, hashlib.sha256).digest().hex() == mac.hex(), "incorrect hmac checksum"
+        if not hmac.compare_digest(hmac.new(key_m, encrypted, hashlib.sha256).digest(), mac):
+            raise ValueError("incorrect hmac checksum")
         return aes_decrypt_with_iv(key_e, iv, cipher)
 
     def decrypt_text(self, text: str) -> str:

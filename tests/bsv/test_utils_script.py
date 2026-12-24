@@ -103,7 +103,7 @@ class TestEncodePushdata:
 
     def test_encode_pushdata_empty_non_minimal_raises(self):
         """Test encoding empty data non-minimal raises."""
-        with pytest.raises(AssertionError, match="empty pushdata"):
+        with pytest.raises(ValueError, match="empty pushdata"):
             encode_pushdata(b"", minimal_push=False)
 
     def test_encode_pushdata_single_byte(self):

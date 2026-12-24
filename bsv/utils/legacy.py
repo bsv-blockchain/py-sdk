@@ -114,11 +114,13 @@ def deserialize_ecdsa_recoverable(signature: bytes) -> tuple[int, int, int]:
         Tuple of (r, s, recovery_id)
 
     Raises:
-        AssertionError: If signature format is invalid
+        ValueError: If signature format is invalid
     """
-    assert len(signature) == 65, "invalid length of recoverable ECDSA signature"
+    if len(signature) != 65:
+        raise ValueError("invalid length of recoverable ECDSA signature")
     rec_id = signature[-1]
-    assert 0 <= rec_id <= 3, f"invalid recovery id {rec_id}"
+    if not 0 <= rec_id <= 3:
+        raise ValueError(f"invalid recovery id {rec_id}")
     r = int.from_bytes(signature[:32], "big")
     s = int.from_bytes(signature[32:-1], "big")
     return r, s, rec_id
@@ -129,7 +131,8 @@ def serialize_ecdsa_recoverable(signature: tuple[int, int, int]) -> bytes:
     Serialize recoverable ECDSA signature from (r, s, recovery_id) to 65-byte form.
     """
     r, s, rec_id = signature
-    assert 0 <= rec_id <= 3, f"invalid recovery id {rec_id}"
+    if not 0 <= rec_id <= 3:
+        raise ValueError(f"invalid recovery id {rec_id}")
     r_bytes = int(r).to_bytes(32, "big")
     s_bytes = int(s).to_bytes(32, "big")
     return r_bytes + s_bytes + int(rec_id).to_bytes(1, "big")
@@ -226,9 +229,11 @@ def unstringify_ecdsa_recoverable(signature: str) -> tuple[bytes, bool]:
         Tuple of (signature_bytes, was_compressed)
     """
     serialized = b64decode(signature)
-    assert len(serialized) == 65, "invalid length of recoverable ECDSA signature"
+    if len(serialized) != 65:
+        raise ValueError("invalid length of recoverable ECDSA signature")
     prefix = serialized[0]
-    assert 27 <= prefix < 35, f"invalid recoverable ECDSA signature prefix {prefix}"
+    if not 27 <= prefix < 35:
+        raise ValueError(f"invalid recoverable ECDSA signature prefix {prefix}")
 
     compressed = False
     if prefix >= 31:

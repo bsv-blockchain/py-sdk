@@ -21,7 +21,7 @@ def test_master_xprv_from_seed():
 def test_master_xprv_from_short_seed():
     """Test master xprv from short seed."""
     seed = b"\x01" * 16
-    with pytest.raises(AssertionError, match="invalid seed byte length"):
+    with pytest.raises(ValueError, match="invalid seed byte length"):
         master_xprv_from_seed(seed)
 
 

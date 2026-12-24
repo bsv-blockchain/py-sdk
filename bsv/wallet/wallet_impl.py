@@ -862,8 +862,10 @@ class ProtoWallet:
             satoshis = o.get("satoshis", 0)
             logger.debug(f"Output satoshis type: {type(satoshis)}, value: {satoshis}")
             logger.debug(f"Output lockingScript type: {type(ls_hex)}, value: {ls_hex}")
-            assert isinstance(satoshis, int), f"satoshis must be int, got {type(satoshis)}"
-            assert isinstance(ls_hex, str), f"lockingScript must be hex string, got {type(ls_hex)}"
+            if not isinstance(satoshis, int):
+                raise TypeError(f"satoshis must be int, got {type(satoshis)}")
+            if not isinstance(ls_hex, str):
+                raise TypeError(f"lockingScript must be hex string, got {type(ls_hex)}")
             s = Script(ls_hex)
             to = TransactionOutput(s, int(satoshis))
             t.add_output(to)

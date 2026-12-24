@@ -38,14 +38,16 @@ class Xkey:
         else:
             raise TypeError("unsupported extended key type")
 
-        assert len(self.payload) == XKEY_BYTE_LENGTH, "invalid extended key length"
+        if len(self.payload) != XKEY_BYTE_LENGTH:
+            raise ValueError("invalid extended key length")
         self.prefix: bytes = self.payload[:4]
         self.depth: int = self.payload[4]
         self.fingerprint: bytes = self.payload[5:9]
         self.index: int = int.from_bytes(self.payload[9:13], "big")
         self.chain_code: bytes = self.payload[13:45]
         self.key_bytes: bytes = self.payload[45:]
-        assert self.prefix in XKEY_PREFIX_LIST, "invalid extended key prefix"
+        if self.prefix not in XKEY_PREFIX_LIST:
+            raise ValueError("invalid extended key prefix")
 
     def __eq__(self, o: object) -> bool:
         if isinstance(o, Xkey):
@@ -63,8 +65,10 @@ class Xpub(Xkey):
     def __init__(self, xpub: str | bytes):
         super().__init__(xpub)
         self.network: Network = XPUB_PREFIX_NETWORK_DICT.get(self.prefix)
-        assert self.network, "unknown xpub prefix"
-        assert self.payload[45:46] in PUBLIC_KEY_COMPRESSED_PREFIX_LIST, "invalid public key in xpub"
+        if not self.network:
+            raise ValueError("unknown xpub prefix")
+        if self.payload[45:46] not in PUBLIC_KEY_COMPRESSED_PREFIX_LIST:
+            raise ValueError("invalid public key in xpub")
         self.key: PublicKey = PublicKey(self.key_bytes)
 
     def ckd(self, index: int | str | bytes) -> "Xpub":
@@ -72,7 +76,8 @@ class Xpub(Xkey):
             index = index.to_bytes(4, "big")
         elif isinstance(index, str):
             index = bytes.fromhex(index)
-        assert len(index) == 4, "index should be a 4 bytes integer"
+        if len(index) != 4:
+            raise ValueError("index should be a 4 bytes integer")
         if index[0] >= 0x80:
             raise ValueError(
                 "can't make hardened derivation from xpub. "
@@ -119,8 +124,10 @@ class Xprv(Xkey):
     def __init__(self, xprv: str | bytes):
         super().__init__(xprv)
         self.network: Network = XPRV_PREFIX_NETWORK_DICT.get(self.prefix)
-        assert self.network, "unknown xprv prefix"
-        assert self.payload[45] == 0, "invalid private key in xprv"
+        if not self.network:
+            raise ValueError("unknown xprv prefix")
+        if self.payload[45] != 0:
+            raise ValueError("invalid private key in xprv")
         self.key: PrivateKey = PrivateKey(self.key_bytes[1:], network=self.network)
 
     def ckd(self, index: int | str | bytes) -> "Xprv":
@@ -128,7 +135,8 @@ class Xprv(Xkey):
             index = index.to_bytes(4, "big")
         elif isinstance(index, str):
             index = bytes.fromhex(index)
-        assert len(index) == 4, "index should be a 4 bytes integer"
+        if len(index) != 4:
+            raise ValueError("index should be a 4 bytes integer")
 
         payload: bytes = self.prefix
         payload += (self.depth + 1).to_bytes(1, "big")
@@ -164,7 +172,8 @@ class Xprv(Xkey):
         """
         if isinstance(seed, str):
             seed = bytes.fromhex(seed)
-        assert len(seed) == BIP32_SEED_BYTE_LENGTH, "invalid seed byte length"
+        if len(seed) != BIP32_SEED_BYTE_LENGTH:
+            raise ValueError("invalid seed byte length")
 
         payload: bytes = NETWORK_XPRV_PREFIX_DICT.get(network)
         payload += b"\x00"
@@ -182,14 +191,17 @@ def step_to_index(step: str | int) -> int:
     """
     convert step (sub path) normal derivation or hardened derivation into child index
     """
-    assert type(step).__name__ in ["str", "int"], "unsupported step type"
+    if not isinstance(step, (str, int)):
+        raise TypeError("unsupported step type")
     if isinstance(step, str):
-        assert len(step), "invalid step"
+        if not step:
+            raise ValueError("invalid step")
         hardened: bool = step[-1] == "'"
         index: int = (0x80000000 if hardened else 0) + int(step[:-1] if hardened else step)
     else:
         index: int = step
-    assert 0 <= index < 0xFFFFFFFF, "step out of range"
+    if not 0 <= index < 0xFFFFFFFF:
+        raise ValueError("step out of range")
     return index
 
 
@@ -199,7 +211,8 @@ def ckd(xkey: Xprv | Xpub, path: str) -> Xprv | Xpub:
     derive an extended key according to path like "m/44'/0'/1'/0/10" (absolute) or "./0/10" (relative)
     """
     steps = path.strip(" ").strip("/").split("/")
-    assert steps and steps[0] in ["m", "."]
+    if steps[0] not in ["m", "."]:
+        raise ValueError("path should start with 'm' or '.'")
 
     if steps[0] == "m":
         # should be master key

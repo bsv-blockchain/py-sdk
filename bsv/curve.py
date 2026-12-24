@@ -43,17 +43,22 @@ def on_curve(point: Optional[Point]) -> bool:
     return (y * y - x * x * x - curve.a * x - curve.b) % curve.p == 0
 
 
+def _require_on_curve(point: Optional[Point]) -> None:
+    if not on_curve(point):
+        raise ValueError("point is not on the curve")
+
+
 def curve_negative(point: Optional[Point]) -> Optional[Point]:
     """
     :returns: -point
     """
-    assert on_curve(point)
+    _require_on_curve(point)
     if point is None:
         # the point at infinity is its own negative
         return None
     x, y = point
     r = Point(x, -y % curve.p)
-    assert on_curve(r)
+    _require_on_curve(r)
     return r
 
 
@@ -80,8 +85,8 @@ def curve_add(p: Optional[Point], q: Optional[Point]) -> Optional[Point]:
     """
     :returns: the result of p + q according to the group law
     """
-    assert on_curve(p)
-    assert on_curve(q)
+    _require_on_curve(p)
+    _require_on_curve(q)
     if p is None:
         # adding the point at infinity leaves q unchanged
         return q
@@ -101,7 +106,7 @@ def curve_add(p: Optional[Point], q: Optional[Point]) -> Optional[Point]:
         r = Point(x, y)
     else:
         r = _py_point_add(p, q)
-    assert on_curve(r)
+    _require_on_curve(r)
     return r
 
 
@@ -109,7 +114,7 @@ def curve_multiply(scalar: int, point: Optional[Point]) -> Optional[Point]:
     """
     multiply the given point by a scalar
     """
-    assert on_curve(point)
+    _require_on_curve(point)
     if scalar % curve.n == 0 or point is None:
         return None
     if scalar < 0:
@@ -132,7 +137,7 @@ def curve_multiply(scalar: int, point: Optional[Point]) -> Optional[Point]:
             addend = _py_point_add(addend, addend)
             s >>= 1
         r = result
-    assert on_curve(r)
+    _require_on_curve(r)
     return r
 
 
