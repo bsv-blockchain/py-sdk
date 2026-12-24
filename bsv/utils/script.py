@@ -27,8 +27,8 @@ def encode_pushdata(pushdata: bytes, minimal_push: bool = True) -> bytes:
             return bytes([OpCode.OP_1[0] + pushdata[0] - 1])
         if len(pushdata) == 1 and pushdata[0] == 0x81:
             return OpCode.OP_1NEGATE
-    else:
-        assert pushdata, "empty pushdata"
+    elif not pushdata:
+        raise ValueError("empty pushdata")
     return get_pushdata_code(len(pushdata)) + pushdata
 
 

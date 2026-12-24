@@ -43,39 +43,46 @@ class WordList:
 
     @classmethod
     def load_wordlist(cls, lang: str = "en") -> list[str]:
-        assert lang in WordList.files, f"{lang} wordlist not supported"
+        if lang not in WordList.files:
+            raise ValueError(f"{lang} wordlist not supported")
         with open(WordList.files[lang], encoding="utf-8") as f:
             words: list[str] = f.read().splitlines()
-        assert len(words) == WordList.LIST_WORDS_COUNT, "broken wordlist file"
+        if len(words) != WordList.LIST_WORDS_COUNT:
+            raise ValueError("broken wordlist file")
         return words
 
     @classmethod
     def get_word(cls, index: int | bytes, lang: str = "en") -> str:
         WordList.load()
-        assert lang in WordList.wordlists, f"{lang} wordlist not supported"
+        if lang not in WordList.wordlists:
+            raise ValueError(f"{lang} wordlist not supported")
         if isinstance(index, bytes):
             index = int.from_bytes(index, "big")
-        assert 0 <= index < WordList.LIST_WORDS_COUNT, "index out of range"
+        if not 0 <= index < WordList.LIST_WORDS_COUNT:
+            raise ValueError("index out of range")
         return WordList.wordlists[lang][index]
 
     @classmethod
     def index_word(cls, word: str, lang: str = "en") -> int:
         WordList.load()
-        assert lang in WordList.wordlists, f"{lang} wordlist not supported"
+        if lang not in WordList.wordlists:
+            raise ValueError(f"{lang} wordlist not supported")
         with suppress(Exception):
             return WordList.wordlists[lang].index(word)
         raise ValueError("invalid word")
 
 
 def mnemonic_from_entropy(entropy: bytes | str | None = None, lang: str = "en") -> str:
-    if entropy:
-        assert type(entropy).__name__ in ["bytes", "str"], "unsupported entropy type"
+    if entropy is not None:
+        if not isinstance(entropy, (bytes, str)):
+            raise TypeError("unsupported entropy type")
         entropy_bytes = entropy if isinstance(entropy, bytes) else bytes.fromhex(entropy)
     else:
         # random a new entropy
         entropy_bytes = randbits(BIP39_ENTROPY_BIT_LENGTH).to_bytes(BIP39_ENTROPY_BIT_LENGTH // 8, "big")
     entropy_bits: str = bytes_to_bits(entropy_bytes)
-    assert len(entropy_bits) in BIP39_ENTROPY_BIT_LENGTH_LIST, "invalid entropy bit length"
+    if len(entropy_bits) not in BIP39_ENTROPY_BIT_LENGTH_LIST:
+        raise ValueError("invalid entropy bit length")
     checksum_bits: str = bytes_to_bits(sha256(entropy_bytes))[: len(entropy_bits) // 32]
 
     bits: str = entropy_bits + checksum_bits
@@ -87,12 +94,12 @@ def validate_mnemonic(mnemonic: str, lang: str = "en"):
     indexes: list[int] = [WordList.index_word(word, lang) for word in mnemonic.split(" ")]
     bits: str = "".join([bin(index)[2:].zfill(11) for index in indexes])
     entropy_bit_length: int = len(bits) * 32 // 33
-    assert entropy_bit_length in BIP39_ENTROPY_BIT_LENGTH_LIST, "invalid mnemonic, bad entropy bit length"
+    if entropy_bit_length not in BIP39_ENTROPY_BIT_LENGTH_LIST:
+        raise ValueError("invalid mnemonic, bad entropy bit length")
     entropy_bits: str = bits[:entropy_bit_length]
     checksum_bits: str = bytes_to_bits(sha256(bits_to_bytes(entropy_bits)))[: entropy_bit_length // 32]
-    assert bits.endswith(checksum_bits) and len(bits) == entropy_bit_length + len(
-        checksum_bits
-    ), "invalid mnemonic, checksum mismatch"
+    if not bits.endswith(checksum_bits) or len(bits) != entropy_bit_length + len(checksum_bits):
+        raise ValueError("invalid mnemonic, checksum mismatch")
 
 
 def seed_from_mnemonic(mnemonic: str, lang: str = "en", passphrase: str = "", prefix: str = "mnemonic") -> bytes:

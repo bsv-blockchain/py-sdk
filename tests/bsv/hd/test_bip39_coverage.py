@@ -67,8 +67,17 @@ def test_validate_mnemonic_invalid():
     from bsv.hd.bip39 import validate_mnemonic
 
     # validate_mnemonic raises exception for invalid mnemonics
-    with pytest.raises((ValueError, AssertionError)):
+    with pytest.raises(ValueError):
         validate_mnemonic("invalid mnemonic phrase")
+
+
+@pytest.mark.parametrize("entropy", [b"", ""])
+def test_mnemonic_from_empty_entropy(entropy):
+    """Empty entropy is an error, not a request for random entropy."""
+    from bsv.hd.bip39 import mnemonic_from_entropy
+
+    with pytest.raises(ValueError, match="invalid entropy bit length"):
+        mnemonic_from_entropy(entropy)
 
 
 def test_validate_mnemonic_empty():
@@ -76,7 +85,7 @@ def test_validate_mnemonic_empty():
     from bsv.hd.bip39 import validate_mnemonic
 
     # Empty mnemonic should raise an error
-    with pytest.raises((ValueError, IndexError, AssertionError)):
+    with pytest.raises(ValueError):
         validate_mnemonic("")
 
 

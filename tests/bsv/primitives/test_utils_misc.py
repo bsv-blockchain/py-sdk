@@ -200,7 +200,7 @@ def test_encode_pushdata():
     assert encode_pushdata(b"\x11") == b"\x01\x11"
     assert encode_pushdata(b"\x81") == OpCode.OP_1NEGATE
     # non-minimal push
-    with pytest.raises(AssertionError, match=r"empty pushdata"):
+    with pytest.raises(ValueError, match=r"empty pushdata"):
         encode_pushdata(b"", False)
     assert encode_pushdata(b"\x00", False) == b"\x01\x00"
     assert encode_pushdata(b"\x01", False) == b"\x01\x01"

@@ -67,7 +67,7 @@ target-version = "py310"
 exclude = ["_bsv_native/secp256k1"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "N", "UP", "ANN", "B", "A", "C4", "C901", "ISC", "PIE", "T20", "SIM", "ARG", "PTH", "ERA", "PL", "RUF"]
+select = ["E", "F", "I", "N", "UP", "ANN", "B", "A", "C4", "C901", "ISC", "PIE", "T20", "SIM", "ARG", "PTH", "ERA", "PL", "RUF", "S101"]
 # Project-wide code style ignores (test-specific ignores are configured in per-file-ignores below)
 ignore = [
     "ERA001",   # commented-out-code (acceptable in tests)
@@ -155,8 +155,9 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 # Test files have different standards
-"tests/**/*.py" = ["ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "E501", "B018", "PLC0415", "F811", "C901", "ISC001"]
-"manual_tests/**/*.py" = ["ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "E501", "PLC0415", "C901", "ISC001"]
+"tests/**/*.py" = ["ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "E501", "B018", "PLC0415", "F811", "C901", "ISC001", "S101"]
+"manual_tests/**/*.py" = ["ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "E501", "PLC0415", "C901", "ISC001", "S101"]
+"examples/**/*.py" = ["S101"]
 # __init__.py files use star imports
 # Complex functions ported from TS/Go — complexity is inherent, not refactorable
 "bsv/script/spend.py" = ["C901"]
