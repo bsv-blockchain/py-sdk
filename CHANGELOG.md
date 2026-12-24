@@ -46,10 +46,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - **`Transaction.verify()` is linear in the number of inputs** (#261) — the BIP143 data every input shares (hashPrevouts, hashSequence, hashOutputs, the serialized outputs, and the inputs in the C extension's format) is prepared once per call instead of once per input, and the C extension no longer parses every other input for each BIP143 signature. A 2,000-input P2PKH transaction verifies about 18 times faster with the C extension and about 11 times faster with the Python script VM. Each input's scripts are now validated before any source transaction is verified, so a transaction with a wrong signature is rejected before its source transactions are checked; the result is the same. Missing input data (source transaction, unlocking script, or a source output without a locking script or amount) raises `ValueError` before anything is validated.
+- **Private keys and custom nonces are range-checked** (#263) — `PrivateKey(...)` raises `ValueError` unless the key is 32 bytes in the range 1 to n-1 (n is the curve order). Such a key used to be accepted: with the C extension it failed at first use, and with the pure Python backend it could sign. Integers that do not fit in 32 bytes raised `OverflowError`. `PrivateKey.sign(k=...)` raises `ValueError` unless `k` is in the same range; `k=0` used to be ignored and other values were reduced mod n. BIP32 derivation raises `ValueError` at an index that has no valid child key.
 
 ### Fixed
 
 - **`RPuzzle.unlock()` no longer creates a private key at import** (#252) — `private_key` defaults to `None`, and a fresh `PrivateKey` is created only when `unlock()` is called without one. Separate calls no longer share one function-default key.
+- **Pure Python signatures of a digest that is not below n match the C extension** (#263) — the digest is now reduced mod n before it enters RFC 6979, as in the TypeScript and Go SDKs. The signatures made before were valid but different. A SHA-256 digest falls in that range with a probability of about 2^-128.
 - **`Transaction.verify()` with inputs whose source transaction was attached later** (#261) — an input built without `source_txid` and given its `source_transaction` afterwards now verifies with any number of inputs; with more than one such input, verification raised.
 
 ---

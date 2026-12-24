@@ -2,8 +2,12 @@
 Coverage tests for hd/bip32.py - untested branches.
 """
 
+from types import SimpleNamespace
+
 import pytest
 
+import bsv.hd.bip32 as bip32_mod
+from bsv.curve import curve
 from bsv.hd.bip32 import Xprv, Xpub, bip32_derive_xkeys_from_xkey, master_xprv_from_seed
 
 # ========================================================================
@@ -138,3 +142,18 @@ def test_derivation_different_indices():
     children1 = bip32_derive_xkeys_from_xkey(master, 0, 1)
     children2 = bip32_derive_xkeys_from_xkey(master, 1, 2)
     assert str(children1[0]) != str(children2[0])
+
+
+@pytest.mark.parametrize("left", [curve.n, 2**256 - 1])
+def test_derivation_without_a_valid_child_key(monkeypatch, left):
+    """BIP32: an index has no child key when the left half of the HMAC is not below n."""
+    master = master_xprv_from_seed(b"\x05" * 64)
+    xpub = master.xpub()
+    digest = left.to_bytes(32, "big") + bytes(32)
+    monkeypatch.setattr(bip32_mod, "hmac", SimpleNamespace(new=lambda *_: SimpleNamespace(digest=lambda: digest)))
+
+    for parent in (master, xpub):
+        with pytest.raises(ValueError, match="no valid child key at this index"):
+            parent.ckd(1)
+    with pytest.raises(ValueError, match="private key must be 32 bytes in the range 1 to n-1"):
+        master_xprv_from_seed(b"\x05" * 64)

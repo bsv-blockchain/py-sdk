@@ -20,6 +20,14 @@ from ..keys import PrivateKey, PublicKey
 from .bip39 import seed_from_mnemonic
 
 
+def _child_offset(left: bytes) -> int:
+    """Return the left half of the BIP32 HMAC as the tweak added to the parent key."""
+    offset = int.from_bytes(left, "big")
+    if offset >= curve.n:
+        raise ValueError("no valid child key at this index, use the next one")
+    return offset
+
+
 class Xkey:
     """
     [  : 4] prefix
@@ -88,7 +96,7 @@ class Xpub(Xkey):
         payload += index
 
         h: bytes = hmac.new(self.chain_code, self.key.serialize() + index, sha512).digest()
-        offset: int = int.from_bytes(h[:32], "big")
+        offset: int = _child_offset(h[:32])
         child: PublicKey = PublicKey(curve_add(self.key.point(), curve_multiply(offset, curve.g)))
 
         payload += h[32:]
@@ -137,7 +145,7 @@ class Xprv(Xkey):
 
         message: bytes = (self.key.public_key().serialize() if index[0] < 0x80 else self.key_bytes) + index
         h: bytes = hmac.new(self.chain_code, message, sha512).digest()
-        offset: int = int.from_bytes(h[:32], "big")
+        offset: int = _child_offset(h[:32])
         child: PrivateKey = PrivateKey((self.key.int() + offset) % curve.n)
 
         payload += h[32:]

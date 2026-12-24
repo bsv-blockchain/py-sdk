@@ -35,6 +35,8 @@ _CRYPTO_BACKEND = "native" if NATIVE_AVAILABLE else "python"
 
 
 def _rfc6979_k(msg_hash: bytes, secret: bytes) -> int:
+    # RFC 6979 bits2octets: the hash enters the HMAC reduced mod n, as libsecp256k1 does.
+    msg_hash = (int.from_bytes(msg_hash, "big") % curve.n).to_bytes(32, "big")
     v = b"\x01" * 32
     k = b"\x00" * 32
     k = hmac.new(k, v + b"\x00" + secret + msg_hash, hashlib.sha256).digest()
@@ -280,6 +282,8 @@ class PrivateKey:
         """
         create private key from WIF (str), or int, or bytes
         random a new private key if None
+
+        :raises ValueError: if the key is not 32 bytes in the range 1 to n-1 (n is the curve order)
         """
         self.network: Network = network or Network.MAINNET
         self.compressed: bool = True
@@ -292,11 +296,15 @@ class PrivateKey:
             private_key_bytes, self.compressed, self.network = decode_wif(private_key)
             self._secret = private_key_bytes
         elif isinstance(private_key, int):
-            self._secret = private_key.to_bytes(32, "big")
+            # Out-of-range integers may not fit in 32 bytes; b"" fails the check below.
+            self._secret = private_key.to_bytes(32, "big") if 0 < private_key < curve.n else b""
         elif isinstance(private_key, bytes):
             self._secret = private_key
         else:
             raise TypeError("unsupported private key type")
+
+        if not self._is_valid_secret(self._secret):
+            raise ValueError("private key must be 32 bytes in the range 1 to n-1")
 
     def _is_valid_secret(self, secret: bytes) -> bool:
         if _CRYPTO_BACKEND == "native":
@@ -346,13 +354,18 @@ class PrivateKey:
         self, message: bytes, hasher: Optional[Callable[[bytes], bytes]] = hash256, k: Optional[int] = None
     ) -> bytes:
         """
+        :param k: custom nonce, for R-puzzles. Leave it out otherwise: RFC 6979 then derives a safe one.
+            Anyone who knows ``k`` can compute this private key from the signature, and so can anyone who sees
+            two signatures made with the same ``k``. Pass ``k`` only with a throwaway key.
         :returns: ECDSA signature in bitcoin strict DER (low-s) format
+        :raises ValueError: if ``k`` is not in the range 1 to n-1 (n is the curve order)
         """
         msg32 = hasher(message) if hasher else message
-        if k:
+        if k is not None:
+            if not 0 < k < curve.n:
+                raise ValueError("k must be in the range 1 to n-1")
             if _CRYPTO_BACKEND == "native":
-                k_bytes = (k % curve.n).to_bytes(32, "big")
-                return _bsv_native.ecdsa_sign_with_k(msg32, self._secret, k_bytes)
+                return _bsv_native.ecdsa_sign_with_k(msg32, self._secret, k.to_bytes(32, "big"))
             return self._sign_digest_with_k(msg32, k)
         if _CRYPTO_BACKEND == "native":
             return _bsv_native.ecdsa_sign(msg32, self._secret)
